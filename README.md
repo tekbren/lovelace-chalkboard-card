@@ -13,7 +13,7 @@ one pass.
 ![Chalkboard card on a Home Assistant kiosk dashboard, showing coloured chalk notes, the chalk-colour swatches and the dust-board eraser](screenshot.png)
 
 This is built for casual notes, not permanent artwork. There is
-deliberately no save/export/undo/history — it's meant to be written over,
+deliberately no save/export/history (one level of undo only) — it's meant to be written over,
 not preserved. It quietly persists to this browser's own `localStorage` so
 it survives reloads and reboots on this specific device, and nothing more.
 
@@ -50,13 +50,11 @@ finished it," and the thread stalled with no working solution.
 ## Using it
 
 - **Draw**: one finger/stylus/mouse.
-- **Pinch-zoom / pan**: two fingers. Useful for writing smaller or reading
-  detail without needing the card to take up the whole screen. Tap "Reset
-  view" to snap back.
+- **Pinch-zoom / pan**: two fingers. The board zooms where your fingers are and follows them. Tap ⤢ (shown while zoomed) to return.
 - **Erase**: smudges the board rather than fully clearing it — click it
   again for a cleaner pass. This is deliberate, not a bug.
-- Notes save automatically a moment after you stop drawing. There's nothing
-  to click to save, and nothing to undo.
+- **Undo**: takes back the last stroke or erase.
+- Notes save automatically a few seconds after you stop drawing. If the card's size changes, the drawing keeps its proportions.
 
 ## Notes
 
