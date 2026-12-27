@@ -1,29 +1,27 @@
 // Lovelace Chalkboard Card
 //
-// A freeform notes card styled as a real chalkboard - dark textured
-// background, grainy chalk-style strokes instead of clean vector lines,
-// an eraser that smudges rather than fully resetting (like a real board),
-// and pinch-to-zoom/pan for finer writing or reading detail. Single
+// A freeform notes card styled as a real chalkboard: dark textured
+// background, grainy chalk strokes, a rub-out eraser, a chalk tray with big
+// buttons, several fingers drawing at once, and pinch-to-zoom/pan. Single
 // dependency-free JS file, no build step.
 //
-// This is deliberately for casual notes, not permanent artwork: there is
-// no save/export/history (just one level of undo). It auto-persists to this browser's
-// own localStorage (per-card-id) so it survives reloads/reboots on this
-// device, and nothing more - the whole point is to encourage writing over
-// whatever's there rather than treating it as precious.
+// This is deliberately for casual notes, not permanent artwork: there is no
+// save/export/history (just a few steps of undo). It auto-persists to this
+// browser's own localStorage (per-card-id) so it survives reloads/reboots on
+// this device, and nothing more.
 (function () {
   "use strict";
 
-  // Muted/pastel tones so they read as real chalk dust on the green slate,
-  // not saturated screen colours.
+  const VERSION = "1.0.0";
+  // Muted/pastel tones so they read as real chalk dust on the green slate.
   const CHALK_COLORS = [
-    "#f5f5f0", // white
-    "#f4e04d", // yellow
-    "#f28fb0", // pink
-    "#ec5f5f", // red
-    "#bd93d8", // purple
-    "#7db4e0", // blue
-    "#efa35c", // orange
+    "#fafaf5", // white
+    "#ffe85c", // yellow
+    "#ff9fc0", // pink
+    "#ff7b72", // red
+    "#d5a8f5", // purple
+    "#8cc8f5", // blue
+    "#ffb466", // orange
   ];
   // Old-school chalkboard eraser: felt pad under a wooden block, with a
   // little chalk dust on the felt. Inline SVG so it stays dependency-free.
@@ -40,26 +38,30 @@
   const MAX_ZOOM = 3;
   const MIN_ZOOM = 1;
   const SAVE_DEBOUNCE_MS = 3000; // encoding the board is the costliest thing here
-  const PINCH_GRACE_MS = 250; // a second finger this soon after the first means pinch, not drawing
-  const ERASE_ALPHA = 0.78; // <1 = smudge, doesn't fully clear in one pass
+  const PINCH_GRACE_MS = 300; // two fingers landing this close together pinch; later they each draw
+  const PINCH_SLOP = 12; // board px the first finger may have moved and still start a pinch
+  const MOVE_SLOP = 2; // less than this is a tap, which leaves a dot
+  const CHALK_WIDTH = 4.6; // board px
+  const ERASER_RADIUS = 22; // board px
+  const UNDO_STEPS = 8;
+  const CLEAR_CONFIRM_MS = 3000;
 
   class ChalkboardCard extends HTMLElement {
     constructor() {
       super();
       this.attachShadow({ mode: "open" });
       this._color = CHALK_COLORS[0];
+      this._erasing = false;
       this._zoom = 1;
       this._panX = 0;
       this._panY = 0;
-      this._pointers = new Map();
-      this._pinchStart = null;
-      this._drawing = false;
-      this._lastPoint = null;
+      this._pointers = new Map(); // every finger on the board
+      this._strokes = new Map(); // the ones that are drawing
+      this._pinch = null;
       this._saveTimer = null;
       this._dirty = false;
-      this._undoCanvas = null;
-      this._strokePending = false;
-      this._canUndo = false;
+      this._undoStack = [];
+      this._spare = [];
     }
 
     setConfig(config) {
@@ -92,16 +94,16 @@
 
     _render() {
       if (this.shadowRoot.firstChild) return;
+      const bottom = this._config.toolbar === "bottom";
       this.shadowRoot.innerHTML = `
         <style>
           ha-card { overflow: hidden; }
-          .wrap {
-            position: relative;
+          .frame {
+            display: flex;
+            flex-direction: ${bottom ? "column-reverse" : "column"};
             box-sizing: border-box;
             width: 100%;
             height: ${this._config.height || "360px"};
-            overflow: hidden;
-            touch-action: none;
             background: #14251b;
             border: 7px solid;
             border-image: repeating-linear-gradient(
@@ -112,49 +114,59 @@
             ) 7;
             border-radius: 3px;
           }
-          canvas {
-            position: absolute;
-            top: 0; left: 0;
-            width: 100%; height: 100%;
-            cursor: crosshair;
-          }
-          .toolbar {
-            position: absolute;
-            top: 8px; right: 8px;
+          .wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
+          canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; cursor: crosshair; }
+          .tray {
             display: flex;
-            gap: 8px;
-            z-index: 2;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            padding: 4px 6px;
+            background: linear-gradient(#a97c4f, #8a6039);
+            touch-action: manipulation;
           }
+          .chalks, .tools { display: flex; align-items: center; gap: 4px; }
+          button { font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
           .swatch {
-            width: 28px; height: 28px;
+            width: 36px; height: 36px; padding: 0;
             border-radius: 50%;
-            border: 2px solid rgba(255,255,255,0.5);
+            border: 3px solid rgba(0,0,0,.35);
+            transform: scale(.82);
           }
-          .swatch.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(0,0,0,.4); }
+          .swatch.active { border-color: #111; box-shadow: 0 0 0 3px #fff; transform: scale(1); }
           .btn {
-            background: rgba(0,0,0,0.4);
-            color: #eee;
-            border: 1px solid rgba(255,255,255,0.3);
-            border-radius: 6px;
-            font-size: 13px;
-            padding: 4px 10px;
+            min-width: 48px; height: 40px;
+            background: #2b2118;
+            color: #f4eee4;
+            border: 2px solid transparent;
+            border-radius: 9px;
+            font-size: 14px;
+            font-weight: 600;
+            padding: 0 8px;
           }
+          .btn.active { background: #fff; color: #111; }
+          .btn.sure { background: #b3261e; }
           .btn:disabled { opacity: 0.4; }
           .btn[hidden] { display: none; }
-          .eraser-icon {
-            width: 18px; height: 12px;
-            vertical-align: -2px;
-            margin-right: 2px;
-          }
+          .reset { position: absolute; top: 8px; right: 8px; z-index: 2; font-size: 20px; }
+          .eraser-icon { width: 26px; height: 18px; vertical-align: middle; }
         </style>
         <ha-card>
-          <div class="wrap">
-            <canvas></canvas>
-            <div class="toolbar">
-              ${CHALK_COLORS.map((c, i) => `<button class="swatch${i === 0 ? " active" : ""}" data-color="${c}" style="background:${c}"></button>`).join("")}
+          <div class="frame">
+            <div class="tray">
+              <div class="chalks">
+                ${CHALK_COLORS.map((c, i) => `<button class="swatch${i === 0 ? " active" : ""}" data-color="${c}" style="background:${c}" aria-label="Chalk colour ${i + 1}"></button>`).join("")}
+              </div>
+              <div class="tools">
+                <button class="btn rub" title="Eraser" aria-label="Eraser" aria-pressed="false">${ERASER_ICON}</button>
+                <button class="btn undo" title="Undo" aria-label="Undo" disabled>↩</button>
+                <button class="btn clear">Clear</button>
+              </div>
+            </div>
+            <div class="wrap">
+              <canvas></canvas>
               <button class="btn reset" hidden title="Reset view">⤢</button>
-              <button class="btn undo" disabled>↩ Undo</button>
-              <button class="btn erase">${ERASER_ICON} Erase</button>
             </div>
           </div>
         </ha-card>
@@ -187,38 +199,66 @@
       this.shadowRoot.querySelectorAll(".swatch").forEach((btn) => {
         btn.addEventListener("click", () => {
           this._color = btn.dataset.color;
-          this.shadowRoot.querySelectorAll(".swatch").forEach((b) => b.classList.remove("active"));
-          btn.classList.add("active");
+          this._setErasing(false);
+          this.shadowRoot.querySelectorAll(".swatch").forEach((b) => b.classList.toggle("active", b === btn));
         });
       });
-      this.shadowRoot.querySelector(".erase").addEventListener("click", () => this._erase());
+      this.shadowRoot.querySelector(".rub").addEventListener("click", () => this._setErasing(!this._erasing));
+      this.shadowRoot.querySelector(".clear").addEventListener("click", () => this._askClear());
       this.shadowRoot.querySelector(".undo").addEventListener("click", () => this._undo());
       this.shadowRoot.querySelector(".reset").addEventListener("click", () => this._resetView());
     }
 
-    // One level of undo. The copy is canvas-to-canvas, which stays on the GPU;
-    // reading the pixels back (getImageData) was slow on small kiosk hardware.
-    _snapshotForUndo() {
-      if (!this._undoCanvas) {
-        this._undoCanvas = document.createElement("canvas");
-        this._undoCanvas.width = this._canvas.width;
-        this._undoCanvas.height = this._canvas.height;
-      }
-      const u = this._undoCanvas.getContext("2d");
-      u.globalCompositeOperation = "copy";
-      u.drawImage(this._canvas, 0, 0);
-      this._setCanUndo(true);
+    _setErasing(on) {
+      this._erasing = on;
+      const btn = this.shadowRoot.querySelector(".rub");
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", String(on));
     }
 
-    _setCanUndo(value) {
-      this._canUndo = value;
-      this.shadowRoot.querySelector(".undo").disabled = !value;
+    // Clearing everything takes two taps, so a stray finger cannot do it.
+    _askClear() {
+      const btn = this.shadowRoot.querySelector(".clear");
+      const reset = () => {
+        clearTimeout(this._clearTimer);
+        this._clearTimer = null;
+        btn.classList.remove("sure");
+        btn.textContent = "Clear";
+      };
+      if (!this._clearTimer) {
+        btn.classList.add("sure");
+        btn.textContent = "Sure?";
+        this._clearTimer = setTimeout(reset, CLEAR_CONFIRM_MS);
+        return;
+      }
+      reset();
+      this._snapshotForUndo();
+      this._ctx.drawImage(this._texture, 0, 0);
+      this._scheduleSave();
+    }
+
+    // A few levels of undo. Copies are canvas-to-canvas, which stays on the GPU;
+    // reading the pixels back (getImageData) was slow on small kiosk hardware.
+    _snapshotForUndo() {
+      let copy = this._spare.pop() || (this._undoStack.length >= UNDO_STEPS ? this._undoStack.shift() : null);
+      if (!copy) {
+        copy = document.createElement("canvas");
+        copy.width = this._canvas.width;
+        copy.height = this._canvas.height;
+      }
+      const c = copy.getContext("2d");
+      c.globalCompositeOperation = "copy";
+      c.drawImage(this._canvas, 0, 0);
+      this._undoStack.push(copy);
+      this.shadowRoot.querySelector(".undo").disabled = false;
     }
 
     _undo() {
-      if (!this._canUndo) return;
-      this._ctx.drawImage(this._undoCanvas, 0, 0);
-      this._setCanUndo(false);
+      const copy = this._undoStack.pop();
+      if (!copy) return;
+      this._ctx.drawImage(copy, 0, 0);
+      this._spare.push(copy);
+      this.shadowRoot.querySelector(".undo").disabled = !this._undoStack.length;
       this._scheduleSave();
     }
 
@@ -318,48 +358,69 @@
       return { x: (x - rect.left) / k - this._wrap.clientLeft, y: (y - rect.top) / k - this._wrap.clientTop };
     }
 
-    _pinchState() {
-      const [a, b] = Array.from(this._pointers.values());
-      return {
-        dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
-        mid: this._boardPoint((a.x + b.x) / 2, (a.y + b.y) / 2),
-      };
-    }
-
     _onPointerDown(e) {
       this._canvas.setPointerCapture(e.pointerId);
       this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this._pinch) return; // extra fingers during a pinch do nothing
 
-      if (this._pointers.size === 2) {
+      if (this._pointers.size === 2 && this._startsPinch()) {
         // a pinch must not leave a mark: take back what the first finger just drew
-        if (this._drawing && !this._strokePending) {
-          if (performance.now() - this._strokeStart < PINCH_GRACE_MS) this._undo();
-          else this._scheduleSave();
-        }
-        this._drawing = false;
-        const start = this._pinchState();
-        this._pinchStart = {
+        const [first] = this._strokes.values();
+        if (first.inked) this._undo();
+        this._strokes.clear();
+        const ids = Array.from(this._pointers.keys());
+        const start = this._pinchState(ids);
+        this._pinch = {
+          ids,
           dist: start.dist,
           zoom: this._zoom,
           // the spot on the drawing that is under the fingers
           x: (start.mid.x - this._panX) / this._zoom,
           y: (start.mid.y - this._panY) / this._zoom,
         };
-      } else if (this._pointers.size === 1) {
-        this._drawing = true;
-        this._strokePending = true;
-        this._strokeStart = performance.now();
-        this._lastPoint = this._canvasPoint(e);
+        return;
       }
+
+      const p = this._canvasPoint(e);
+      this._strokes.set(e.pointerId, {
+        start: p, last: p, mid: p, inked: false, travel: 0,
+        at: performance.now(), color: this._color, erase: this._erasing,
+      });
+    }
+
+    _startsPinch() {
+      if (this._strokes.size !== 1) return false;
+      const [s] = this._strokes.values();
+      return performance.now() - s.at < PINCH_GRACE_MS && s.travel < PINCH_SLOP;
+    }
+
+    _pinchState(ids) {
+      const [a, b] = ids.map((id) => this._pointers.get(id));
+      return {
+        dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+        mid: this._boardPoint((a.x + b.x) / 2, (a.y + b.y) / 2),
+      };
+    }
+
+    // canvas pixels per board pixel
+    _unit() {
+      return this._canvas.width / this._canvas.offsetWidth;
+    }
+
+    // One undo step for the marks made while any finger stays down.
+    _beginInk(stroke) {
+      if (!Array.from(this._strokes.values()).some((s) => s.inked)) this._snapshotForUndo();
+      stroke.inked = true;
     }
 
     _onPointerMove(e) {
       if (!this._pointers.has(e.pointerId)) return;
       this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-      if (this._pointers.size === 2 && this._pinchStart) {
-        const now = this._pinchState();
-        const start = this._pinchStart;
+      if (this._pinch) {
+        if (!this._pinch.ids.every((id) => this._pointers.has(id))) return;
+        const now = this._pinchState(this._pinch.ids);
+        const start = this._pinch;
         this._zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, start.zoom * (now.dist / start.dist)));
         // keep that spot under the fingers, so two fingers both zoom and move
         this._panX = now.mid.x - start.x * this._zoom;
@@ -368,25 +429,65 @@
         return;
       }
 
-      if (this._drawing && this._pointers.size === 1) {
-        const p = this._canvasPoint(e);
-        if (this._strokePending) {
-          this._snapshotForUndo();
-          this._strokePending = false;
-        }
-        this._drawChalkSegment(this._lastPoint, p);
-        this._lastPoint = p;
-      }
+      const stroke = this._strokes.get(e.pointerId);
+      if (!stroke) return;
+      // a busy tablet bundles several finger positions into one event: use them all
+      const bundled = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+      for (const each of bundled.length ? bundled : [e]) this._extend(stroke, this._canvasPoint(each));
+    }
+
+    // Curves run from midpoint to midpoint, so corners between samples come out round.
+    _extend(stroke, p) {
+      const unit = this._unit();
+      const step = Math.hypot(p.x - stroke.last.x, p.y - stroke.last.y);
+      if (!stroke.inked && Math.hypot(p.x - stroke.start.x, p.y - stroke.start.y) < MOVE_SLOP * unit) return;
+      if (!step) return;
+      stroke.travel += step / unit;
+      if (!stroke.inked) this._beginInk(stroke);
+      const mid = { x: (stroke.last.x + p.x) / 2, y: (stroke.last.y + p.y) / 2 };
+      this._mark(stroke, stroke.mid, stroke.last, mid);
+      stroke.mid = mid;
+      stroke.last = p;
     }
 
     _onPointerUp(e) {
       this._pointers.delete(e.pointerId);
-      if (this._pointers.size < 2) this._pinchStart = null;
-      if (this._pointers.size === 0) {
-        if (this._drawing && !this._strokePending) this._scheduleSave();
-        this._drawing = false;
-        this._lastPoint = null;
+      const stroke = this._strokes.get(e.pointerId);
+      if (stroke && e.type === "pointerup") {
+        if (stroke.inked) this._mark(stroke, stroke.mid, stroke.last, stroke.last);
+        else {
+          this._beginInk(stroke);
+          this._mark(stroke, stroke.start, stroke.start, stroke.start);
+        }
       }
+      if (stroke && stroke.inked) this._scheduleSave();
+      this._strokes.delete(e.pointerId);
+      if (!this._pointers.size) this._pinch = null;
+    }
+
+    _mark(stroke, from, control, to) {
+      if (stroke.erase) this._rub(from, control, to);
+      else this._drawChalk(stroke.color, from, control, to);
+    }
+
+    _trace(from, control, to) {
+      const ctx = this._ctx;
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      // a zero-length path draws nothing, so a dot is given a hair of length
+      if (from.x === to.x && from.y === to.y && control.x === to.x && control.y === to.y) ctx.lineTo(to.x + 0.01, to.y);
+      else ctx.quadraticCurveTo(control.x, control.y, to.x, to.y);
+    }
+
+    // The eraser paints the bare board back over whatever it passes.
+    _rub(from, control, to) {
+      const ctx = this._ctx;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = ERASER_RADIUS * 2 * this._unit() / this._zoom;
+      ctx.strokeStyle = ctx.createPattern(this._texture, "no-repeat");
+      this._trace(from, control, to);
+      ctx.stroke();
     }
 
     _applyTransform() {
@@ -406,53 +507,45 @@
       this._applyTransform();
     }
 
-    // Grainy, slightly-irregular stroke instead of one smooth vector line -
-    // several jittered overlapping sub-strokes at partial opacity.
-    _drawChalkSegment(from, to) {
-      if (!from || !to) return;
+    // A solid core so it reads from across the room, then grain: flecks of slate
+    // inside the line and chalk dust just outside it.
+    _drawChalk(color, from, control, to) {
       const ctx = this._ctx;
-      const dx = to.x - from.x;
-      const dy = to.y - from.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-      const dpr = window.devicePixelRatio || 1;
-
+      const unit = this._unit();
+      const width = CHALK_WIDTH * unit;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      for (let i = 0; i < 4; i++) {
-        const jitter = (Math.random() - 0.5) * 1.6 * dpr;
-        ctx.beginPath();
-        ctx.moveTo(from.x + nx * jitter, from.y + ny * jitter);
-        ctx.lineTo(to.x + nx * jitter, to.y + ny * jitter);
-        ctx.strokeStyle = this._color;
-        ctx.globalAlpha = 0.18 + Math.random() * 0.12;
-        ctx.lineWidth = (1.5 + Math.random() * 1.2) * dpr;
-        ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.92;
+      ctx.lineWidth = width;
+      this._trace(from, control, to);
+      ctx.stroke();
+
+      const length = Math.hypot(control.x - from.x, control.y - from.y) + Math.hypot(to.x - control.x, to.y - control.y);
+      const flecks = Math.ceil(length / unit / 1.5) + 2;
+      for (let i = 0; i < flecks; i++) {
+        const t = Math.random();
+        const u = 1 - t;
+        const x = u * u * from.x + 2 * u * t * control.x + t * t * to.x;
+        const y = u * u * from.y + 2 * u * t * control.y + t * t * to.y;
+        const dust = i % 3 === 0;
+        const spread = width * (dust ? 1.3 : 0.8);
+        const size = (0.6 + Math.random() * 0.9) * unit;
+        ctx.fillStyle = dust ? color : "#1a3024";
+        ctx.globalAlpha = dust ? 0.3 : 0.4;
+        ctx.fillRect(x + (Math.random() - 0.5) * spread, y + (Math.random() - 0.5) * spread, size, size);
       }
       ctx.globalAlpha = 1;
-    }
-
-    // Eraser pass: blend the chalkboard texture back over the top at less
-    // than full opacity, so it smudges old content rather than a pristine
-    // reset - matches a real chalkboard eraser, which never fully cleans in
-    // one pass either.
-    _erase() {
-      this._snapshotForUndo();
-      const ctx = this._ctx;
-      ctx.globalAlpha = ERASE_ALPHA;
-      ctx.drawImage(this._texture, 0, 0);
-      ctx.globalAlpha = 1;
-      this._scheduleSave();
     }
   }
 
   customElements.define("chalkboard-card", ChalkboardCard);
 
+  console.info("chalkboard-card " + VERSION);
   window.customCards = window.customCards || [];
   window.customCards.push({
     type: "chalkboard-card",
     name: "Chalkboard Card",
-    description: "A chalkboard-style freeform notes card - grainy chalk strokes, textured slate background, smudgy eraser, pinch-to-zoom."
+    description: "A chalkboard-style freeform notes card - grainy chalk strokes, textured slate background, rub-out eraser, multi-finger drawing, pinch-to-zoom."
   });
 })();

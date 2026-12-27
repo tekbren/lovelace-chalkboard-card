@@ -3,7 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CHROME, chrome } from "./chrome.mjs";
 
-test("draws, undoes, smudges on erase and saves on the way out", { skip: !CHROME }, () => {
+test("draws, dots, rubs out, clears, undoes, takes two fingers, pinches and saves", { skip: !CHROME }, () => {
   const out = chrome(new URL("page.html", import.meta.url).href).match(/RESULT(\{.*?\})END/)[1];
-  assert.deepEqual(JSON.parse(out), { listed: true, undoBefore: true, drew: true, undone: true, smudges: true, saved: true });
+  assert.deepEqual(JSON.parse(out), {
+    listed: true, undoStartsOff: true, drew: true, undone: true, tapDots: true, rubs: true,
+    clearAsks: true, clears: true, clearUndone: true, twoFingers: true, pinchNoMark: true, pinchZooms: true, saved: true,
+  });
 });

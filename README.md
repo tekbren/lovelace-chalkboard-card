@@ -4,14 +4,13 @@
 
 A freeform notes card for Home Assistant dashboards, styled as an actual
 chalkboard rather than a plain drawing canvas — textured slate background,
-grainy chalk-style strokes, and an eraser that smudges instead of resetting
-to pristine, the same way a real chalkboard eraser never fully cleans in
-one pass.
+solid grainy chalk strokes, a rub-out eraser, a tray of big chalk buttons, and
+several fingers drawing at once.
 
-![Chalkboard card on a Home Assistant kiosk dashboard, showing coloured chalk notes, the chalk-colour swatches and the dust-board eraser](screenshot.png)
+![Chalkboard card on a Home Assistant kiosk dashboard, showing coloured chalk notes under a tray with chalk colours, eraser, undo and clear](screenshot.png)
 
 This is built for casual notes, not permanent artwork. There is
-deliberately no save/export/history (one level of undo only) — it's meant to be written over,
+deliberately no save/export/history (a few steps of undo only) — it's meant to be written over,
 not preserved. It quietly persists to this browser's own `localStorage` so
 it survives reloads and reboots on this specific device, and nothing more.
 

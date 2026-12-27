@@ -10,21 +10,58 @@ card.setConfig({ id: "test", height: "400px" });
 document.getElementById("host").append(card);
 const out = { listed: window.customCards.some((c) => c.type === "chalkboard-card") };
 setTimeout(() => {
-  const root = card.shadowRoot, canvas = root.querySelector("canvas"), undo = root.querySelector(".undo");
-  const sum = () => { const d = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i]; return s; };
+  const root = card.shadowRoot, canvas = root.querySelector("canvas");
+  const q = (s) => root.querySelector(s);
   canvas.setPointerCapture = () => {};
-  const at = (type, x, y, id = 1) => canvas.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, bubbles: true }));
+  const box = canvas.getBoundingClientRect();
+  const at = (type, x, y, id = 1) => canvas.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: box.left + x, clientY: box.top + y, bubbles: true }));
+  // how much red the board holds in a patch: chalk raises it
+  const sum = (x = 0, y = 0, w = box.width, h = box.height) => {
+    const k = canvas.width / box.width;
+    const d = canvas.getContext("2d").getImageData(x * k, y * k, w * k, h * k).data;
+    let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i]; return s;
+  };
+  const line = (y, id = 1) => { at("pointerdown", 60, y, id); for (let x = 70; x <= 400; x += 10) at("pointermove", x, y, id); at("pointerup", 400, y, id); };
   const clean = sum();
-  out.undoBefore = undo.disabled;
-  at("pointerdown", 60, 200); for (let x = 70; x < 400; x += 10) at("pointermove", x, 200); at("pointerup", 400, 200);
-  const drawn = sum();
-  out.drew = drawn > clean;
-  undo.click();
+  out.undoStartsOff = q(".undo").disabled;
+  line(200);
+  out.drew = sum() > clean;
+  q(".undo").click();
   out.undone = sum() === clean;
-  at("pointerdown", 60, 100); at("pointermove", 400, 100); at("pointerup", 400, 100);
-  const again = sum();
-  root.querySelector(".erase").click();
-  out.smudges = sum() < again && sum() > clean;
+
+  at("pointerdown", 250, 60); at("pointerup", 250, 60);
+  out.tapDots = sum(240, 50, 20, 20) > 0 && sum() > clean;
+  q(".undo").click();
+
+  line(100);
+  const before = sum(180, 90, 60, 20);
+  q(".rub").click(); line(100); q(".swatch").click();
+  out.rubs = sum(180, 90, 60, 20) < before;
+
+  line(150);
+  const full = sum();
+  q(".clear").click();
+  out.clearAsks = sum() === full && q(".clear").textContent === "Sure?";
+  q(".clear").click();
+  out.clears = sum() === clean;
+  q(".undo").click();
+  out.clearUndone = sum() === full;
+
+  q(".clear").click(); q(".clear").click();
+  // first finger is well into a line when the second lands: both draw
+  at("pointerdown", 60, 80, 1); at("pointermove", 140, 80, 1);
+  at("pointerdown", 60, 250, 2); at("pointermove", 200, 250, 2);
+  at("pointermove", 300, 80, 1);
+  at("pointerup", 200, 250, 2); at("pointerup", 300, 80, 1);
+  out.twoFingers = sum(90, 240, 80, 20) > sum(90, 180, 80, 20) && sum(180, 70, 80, 20) > sum(180, 180, 80, 20);
+
+  const still = sum();
+  at("pointerdown", 200, 150, 3); at("pointerdown", 300, 150, 4);
+  at("pointermove", 150, 150, 3); at("pointermove", 350, 150, 4);
+  out.pinchZooms = canvas.style.transform.includes("scale(2)");
+  at("pointerup", 150, 150, 3); at("pointerup", 350, 150, 4);
+  out.pinchNoMark = sum() === still;
+
   card.remove();
   out.saved = (localStorage.getItem("chalkboard-card:test") || "").startsWith("data:image/png");
   document.getElementById("result").textContent = "RESULT" + JSON.stringify(out) + "END";
