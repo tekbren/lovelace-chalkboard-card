@@ -1,0 +1,6 @@
+# Two boards on one view; each id keeps its own drawing.
+views:
+  - title: Notes
+    cards:
+      - {type: custom:chalkboard-card, id: kitchen, height: 456px}
+      - {type: custom:chalkboard-card, id: office}

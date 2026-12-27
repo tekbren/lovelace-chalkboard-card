@@ -1,5 +1,4 @@
 // Lovelace Chalkboard Card
-// https://github.com/tekbren/lovelace-chalkboard-card
 //
 // A freeform notes card styled as a real chalkboard - dark textured
 // background, grainy chalk-style strokes instead of clean vector lines,

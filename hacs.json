@@ -1,6 +1,5 @@
 {
   "name": "Chalkboard Card",
   "filename": "chalkboard-card.js",
-  "content_in_root": true,
-  "render_readme": true
+  "content_in_root": true
 }

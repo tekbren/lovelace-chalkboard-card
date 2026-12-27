@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>body{margin:0;width:540px}</style>
+<div id="host"></div><pre id="result"></pre>
+<script src="../chalkboard-card.js"></script>
+<script>
+localStorage.clear();
+const card = document.createElement("chalkboard-card");
+card.setConfig({ id: "test", height: "400px" });
+document.getElementById("host").append(card);
+const out = { listed: window.customCards.some((c) => c.type === "chalkboard-card") };
+setTimeout(() => {
+  const root = card.shadowRoot, canvas = root.querySelector("canvas"), undo = root.querySelector(".undo");
+  const sum = () => { const d = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i]; return s; };
+  canvas.setPointerCapture = () => {};
+  const at = (type, x, y, id = 1) => canvas.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, bubbles: true }));
+  const clean = sum();
+  out.undoBefore = undo.disabled;
+  at("pointerdown", 60, 200); for (let x = 70; x < 400; x += 10) at("pointermove", x, 200); at("pointerup", 400, 200);
+  const drawn = sum();
+  out.drew = drawn > clean;
+  undo.click();
+  out.undone = sum() === clean;
+  at("pointerdown", 60, 100); at("pointermove", 400, 100); at("pointerup", 400, 100);
+  const again = sum();
+  root.querySelector(".erase").click();
+  out.smudges = sum() < again && sum() > clean;
+  card.remove();
+  out.saved = (localStorage.getItem("chalkboard-card:test") || "").startsWith("data:image/png");
+  document.getElementById("result").textContent = "RESULT" + JSON.stringify(out) + "END";
+}, 1000);
+</script>
