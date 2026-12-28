@@ -13,8 +13,14 @@ export function chrome(url, { shot, width = 800, height = 600, agent = "Mozilla/
     `--user-data-dir=${profile}`, `--window-size=${width},${height}`, `--user-agent=${agent}`, "--virtual-time-budget=8000",
     shot ? `--screenshot=${shot}` : "--dump-dom", url];
   const r = spawnSync(CHROME, args, { encoding: "utf8", timeout: 40000, killSignal: "SIGKILL" });
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  discard(profile);
   return r.stdout || "";
+}
+
+// The browser's helper processes can still be writing to the profile for a moment after it has gone.
+// A temporary folder left behind must not fail a test.
+function discard(profile) {
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
 }
 
 // Opens a page and waits, in real time, for window.result. Pictures, saves and resizing
@@ -54,6 +60,6 @@ export async function result(url) {
     socket?.close();
     browser.kill(); // only the browser started here
     await gone;
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    discard(profile);
   }
 }
