@@ -7,7 +7,7 @@ test("draws, dots, rubs out, clears, undoes, takes two fingers, pinches and save
   const out = chrome(new URL("page.html", import.meta.url).href).match(/RESULT(\{.*?\})END/)[1];
   assert.deepEqual(JSON.parse(out), {
     listed: true, undoStartsOff: true, drew: true, undone: true, tapDots: true, rubs: true,
-    clearAsks: true, clears: true, clearUndone: true, twoFingers: true, pinchNoMark: true, pinchZooms: true, saved: true,
+    clearFadesAtOnce: true, clears: true, clearUndone: true, twoFingers: true, pinchNoMark: true, pinchZooms: true, saved: true,
   });
 });
 
@@ -30,6 +30,13 @@ const scenarios = {
   "a save that cannot be read is kept, and the board still works": ["unreadable",
     "told draws kept noteGone savesAfterClear drawsAfterFailedConversion keptAfterFailedConversion"],
   "an old save with chalk in every corner is converted": ["corners", "slateGone chalkKept"],
+  "each Clear takes off 60%, and Undo gives it back": ["clearFades", "nothingToUndoWhenBlank fadesInSteps undoStepByStep ghostSaved ghostReloads"],
+  "an eraser swipe takes off 60% once": ["eraserFades",
+    "onceForOneSwipe onlyWhereItWent againForTheNext undoOneSwipe eachFingerIsASwipe togetherUndoTogether goneOnTheFourth"],
+  "wipe strength is a setting": ["wipeStrength", "passes eraserUsesIt badRefused"],
+  "colours and thickness are settings, checked, and the defaults are unchanged": ["looks",
+    "defaults chosenColours boardColour drawsCustomColour thicker fallsBackToOffered emptyMeansAll badRefused badKeepsOld noScript"],
+  "faint chalk survives a resize": ["ghostKept", "stillThere stillShrunk"],
   "a shrunk board rubbed bare returns to full size": ["rubbedBare", "partKeepsScale bareIsFullSize undoBringsItBack"],
   "a large sheet stays within 4096 x 4096": ["area", "limitReached withinLimit"],
   "a storage warning is not taken down by loading another board": ["fullThenSwitched", "stillTold"],

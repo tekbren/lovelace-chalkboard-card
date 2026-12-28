@@ -26,8 +26,18 @@ function tools(card) {
     const d = canvas.getContext("2d").getImageData(x * k, y * k, w * k, h * k).data;
     let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 100) n++; return n;
   };
-  return { $, canvas, at, line, inked };
+  // every pixel with any chalk on it, however faint
+  const chalk = () => {
+    const d = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n;
+  };
+  // a block of known strength, painted straight onto the ink, and its strength now
+  const paint = (x, y, strength) => { const c = canvas.getContext("2d"); c.fillStyle = `rgba(250,250,245,${strength / 255})`; c.fillRect(x, y, 20, 20); };
+  const strength = (x, y) => canvas.getContext("2d").getImageData(x + 10, y + 10, 1, 1).data[3];
+  return { $, canvas, at, line, inked, chalk, paint, strength };
 }
+const refused = (config) => { try { document.createElement("chalkboard-card").setConfig(config); return false; } catch (e) { return true; } };
+const clearAll = (t) => { for (let i = 0; i < 4; i++) t.$(".clear").click(); };
 const decode = (url) => new Promise((done) => {
   const img = new Image();
   img.onload = () => {
@@ -185,8 +195,8 @@ const scenarios = {
     const card = await board(), t = tools(card);
     t.line(100);
     const out = { draws: t.inked() > 0, told: !t.$(".note").hidden };
-    t.$(".clear").click(); t.$(".clear").click();
-    out.clears = t.inked() === 0;
+    clearAll(t);
+    out.clears = t.chalk() === 0;
     card.remove();
     out.noErrors = errors.length === 0;
     return out;
@@ -205,11 +215,10 @@ const scenarios = {
     out.undoEndsLine = t.inked() === one;
     t.$(".undo").click();
     out.undoStepsRight = t.inked() === 0 && t.$(".undo").disabled;
-    t.$(".clear").click();
     t.at("pointerdown", 60, 150, 3); t.at("pointermove", 150, 150, 3);
     t.$(".clear").click();
     t.at("pointermove", 300, 150, 3); t.at("pointerup", 300, 150, 3);
-    out.clearEndsLine = t.inked() === 0;
+    out.clearEndsLine = t.inked(200, 140, 50, 20) === 0;
     t.$(".undo").click();
     out.clearUndoable = t.inked(80, 140, 50, 20) > 0 && t.inked(200, 140, 50, 20) === 0;
     return out;
@@ -243,7 +252,7 @@ const scenarios = {
       noErrors: errors.length === 0,
       listedOnce: entries.length === 1,
       docs: entries[0].documentationURL.startsWith("https://github.com/"),
-      fields: form.schema.map((f) => f.name).join() === "id,height,toolbar",
+      fields: form.schema.map((f) => f.name).join() === "id,height,toolbar,board_color,chalk_colors,chalk_thickness,wipe_strength",
       labelled: form.schema.every((f) => form.computeLabel(f)),
       size: (await board({})).getCardSize() === 8,
     };
@@ -257,8 +266,10 @@ const scenarios = {
     document.body.style.width = "400px"; await wait(500);
     const scale = () => t.canvas.getBoundingClientRect().width / t.canvas.width;
     const shrunk = scale() < 0.6;
-    t.$(".clear").click(); t.$(".clear").click();
-    out.fullSizeAgain = shrunk && scale() === 1;
+    t.$(".clear").click();
+    const faintKeepsScale = scale() < 0.6;
+    clearAll(t);
+    out.fullSizeAgain = shrunk && faintKeepsScale && scale() === 1;
     t.line(100, 20, 160);
     const span = () => {
       const d = t.canvas.getContext("2d").getImageData(0, 0, 400, 200).data;
@@ -268,9 +279,9 @@ const scenarios = {
     const before = span();
     card.remove(); card = await board({ id: "t", height: 300 }); t = tools(card); await wait(300);
     out.sameSizeAfterReload = before > 150 && Math.abs(span() - before) < 2;
-    t.$(".clear").click(); t.$(".clear").click();
+    clearAll(t);
     t.$(".undo").click();
-    out.undoable = t.inked() > 0;
+    out.undoable = t.chalk() > 0; // the ghost the last tap took
     return out;
   },
   // N2: a large board, shrunk so that the sheet is wider than 4096
@@ -286,6 +297,129 @@ const scenarios = {
     out.drawsAtRightEdge = t.inked(x - 80, 90, 60, 20) > 0;
     return out;
   },
+  // Clear takes 60% of what is there each time
+  async clearFades() {
+    const out = {};
+    const card = await board(), t = tools(card);
+    const clear = () => t.$(".clear").click();
+    clear();
+    out.nothingToUndoWhenBlank = t.$(".undo").disabled;
+    t.paint(20, 20, 255); t.paint(60, 20, 235); t.paint(100, 20, 51);
+    const now = () => [20, 60, 100].map((x) => t.strength(x, 20)).join();
+    const seen = [now()];
+    for (let i = 0; i < 4; i++) { clear(); seen.push(now()); }
+    out.fadesInSteps = seen.join(" ") === "255,235,51 102,94,20 41,38,0 16,15,0 0,0,0";
+    const back = [];
+    for (let i = 0; i < 4; i++) { t.$(".undo").click(); back.push(now()); }
+    out.undoStepByStep = back.join(" ") === "16,15,0 41,38,0 102,94,20 255,235,51" && t.$(".undo").disabled;
+    for (let i = 0; i < 3; i++) clear();
+    card.remove();
+    const saved = await decode(localStorage.getItem(key("t")));
+    out.ghostSaved = saved.alpha(70, 30) === 15;
+    const again = tools(await board()); await wait(300);
+    out.ghostReloads = again.strength(60, 20) === 15;
+    return out;
+  },
+  // the eraser does the same under the finger, once per swipe
+  async eraserFades() {
+    const out = {};
+    const card = await board(), t = tools(card);
+    t.paint(200, 100, 255); t.paint(200, 250, 255);
+    t.$(".rub").click();
+    const scrub = (id = 1) => {
+      t.at("pointerdown", 150, 110, id);
+      for (let pass = 0; pass < 6; pass++) for (let x = 160; x <= 280; x += 7) t.at("pointermove", pass % 2 ? 440 - x : x, 110 + (pass % 3), id);
+    };
+    const lift = (id = 1) => t.at("pointerup", 160, 110, id);
+    scrub(); lift();
+    out.onceForOneSwipe = t.strength(200, 100) === 102;
+    out.onlyWhereItWent = t.strength(200, 250) === 255;
+    scrub(); lift();
+    out.againForTheNext = t.strength(200, 100) === 41;
+    t.$(".undo").click();
+    out.undoOneSwipe = t.strength(200, 100) === 102;
+    scrub(1); scrub(2); lift(1); lift(2);
+    out.eachFingerIsASwipe = t.strength(200, 100) === 16;
+    t.$(".undo").click();
+    out.togetherUndoTogether = t.strength(200, 100) === 102;
+    for (let i = 0; i < 3; i++) { scrub(); lift(); }
+    out.goneOnTheFourth = t.strength(200, 100) === 0;
+    return out;
+  },
+  async wipeStrength() {
+    const out = {};
+    const card = await board(), t = tools(card);
+    // how many taps of Clear it takes to empty a line of full strength
+    const taps = (wipe_strength) => {
+      card.setConfig({ id: "t", height: "400px", wipe_strength });
+      t.paint(20, 20, 255);
+      let n = 0; while (t.chalk() && n < 40) { t.$(".clear").click(); n++; }
+      return n;
+    };
+    out.passes = [20, 30, 50, undefined, "70", 90, 100].map(taps).join() === "15,10,5,4,3,2,1";
+    card.setConfig({ id: "t", height: "400px", wipe_strength: 100 });
+    t.paint(200, 100, 255); t.$(".rub").click();
+    t.at("pointerdown", 210, 110); t.at("pointerup", 210, 110);
+    out.eraserUsesIt = t.strength(200, 100) === 0;
+    out.badRefused = [0, 10, 101, -60, "lots", "60%", true, {}, [60], NaN].every((v) => refused({ wipe_strength: v }));
+    return out;
+  },
+  async looks() {
+    const out = {};
+    const card = await board(), t = tools(card);
+    const swatches = () => Array.from(card.shadowRoot.querySelectorAll(".swatch"));
+    const colors = () => swatches().map((b) => b.dataset.color).join();
+    const middle = () => {
+      const c = t.$(".slate");
+      return Array.from(c.getContext("2d").getImageData(c.width / 2 - 20, c.height / 2 - 20, 40, 40).data);
+    };
+    // speckle only ever lightens, so the darkest pixel is the board colour
+    const slate = () => { const d = middle(); return [0, 1, 2].map((n) => Math.min(...d.filter((_, i) => i % 4 === n))); };
+    const near = (a, b) => a.every((v, n) => Math.abs(v - b[n]) <= 2);
+    const thickness = () => {
+      const d = t.canvas.getContext("2d").getImageData(200, 70, 1, 60).data;
+      let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 60) n++; return n;
+    };
+    out.defaults = colors() === "#fafaf5,#ffe85c,#ff9fc0,#ff7b72,#d5a8f5,#8cc8f5,#ffb466" && near(slate(), [31, 58, 43]) &&
+      getComputedStyle(t.$(".frame")).backgroundColor === "rgb(20, 37, 27)";
+    t.line(100);
+    const normal = thickness();
+    swatches()[2].click(); // pink
+    const set = (more) => card.setConfig({ id: "t", height: "400px", ...more });
+    set({ chalk_colors: ["Yellow", "pink", "#0F0", "#00ff00"], board_color: "#402010", chalk_thickness: "extra_thick" });
+    out.chosenColours = colors() === "#ffe85c,#ff9fc0,#00ff00" && swatches()[1].classList.contains("active");
+    out.boardColour = near(slate(), [64, 32, 16]) && t.inked(100, 90, 100, 20) > 0;
+    swatches()[2].click();
+    t.$(".clear").click(); t.$(".clear").click(); t.$(".clear").click(); t.$(".clear").click();
+    t.line(100);
+    const pixel = t.canvas.getContext("2d").getImageData(200, 100, 1, 1).data;
+    out.drawsCustomColour = pixel[1] > 240 && pixel[0] < 20;
+    out.thicker = normal >= 4 && normal <= 8 && thickness() >= normal + 4;
+    set({ chalk_colors: ["white"], board_color: "black" });
+    out.fallsBackToOffered = colors() === "#fafaf5" && swatches()[0].classList.contains("active") && near(slate(), [38, 38, 38]);
+    set({ chalk_colors: [] });
+    out.emptyMeansAll = swatches().length === 7 && near(slate(), [31, 58, 43]);
+    const markup = '#fff"><img src=x onerror="window.pwned=1">';
+    out.badRefused = [
+      { chalk_colors: "white" }, { chalk_colors: ["lime"] }, { chalk_colors: ["constructor"] }, { chalk_colors: [markup] },
+      { chalk_colors: [5] }, { chalk_colors: Array(13).fill("white") }, { chalk_colors: ["url(x)"] },
+      { board_color: markup }, { board_color: "toString" }, { board_color: "url(x)" }, { board_color: [1, 2, 3] },
+      { chalk_thickness: "huge" }, { chalk_thickness: 5 }, { chalk_thickness: "__proto__" },
+    ].every(refused);
+    out.badKeepsOld = (() => { try { set({ chalk_colors: ["red"], wipe_strength: 5 }); } catch (e) {} return swatches().length === 7; })();
+    out.noScript = !window.pwned;
+    return out;
+  },
+  // faint chalk is not cropped or treated as blank when the board is resized
+  async ghostKept() {
+    document.body.style.width = "800px";
+    const card = await board({ id: "t", height: 300 }), t = tools(card);
+    t.paint(740, 40, 235);
+    document.body.style.width = "400px"; await wait(500);
+    for (let i = 0; i < 3; i++) t.$(".clear").click();
+    for (const w of [350, 400]) { document.body.style.width = w + "px"; await wait(500); }
+    return { stillThere: t.strength(740, 40) === 15, stillShrunk: t.canvas.getBoundingClientRect().width / t.canvas.width < 0.6 };
+  },
   // L1
   async rubbedBare() {
     const out = {};
@@ -299,10 +433,12 @@ const scenarios = {
     t.$(".rub").click();
     t.line(y, 5, 100);
     out.partKeepsScale = scale() === shrunk;
-    t.line(y, 5, 385);
-    out.bareIsFullSize = shrunk < 0.6 && t.inked() === 0 && scale() === 1;
+    for (let i = 0; i < 2; i++) t.line(y, 5, 385);
+    const faintKeepsScale = t.chalk() > 0 && scale() === shrunk;
+    for (let i = 0; i < 2; i++) t.line(y, 5, 385);
+    out.bareIsFullSize = shrunk < 0.6 && faintKeepsScale && t.chalk() === 0 && scale() === 1;
     t.$(".undo").click();
-    out.undoBringsItBack = t.inked() > 0 && scale() === shrunk;
+    out.undoBringsItBack = t.chalk() > 0 && scale() < 0.6;
     return out;
   },
   // L2: a size at which rounding the sheet used to take it past 4096 x 4096
@@ -340,7 +476,7 @@ const scenarios = {
     card.remove();
     out.kept = localStorage.getItem(key("t")) === broken;
     host.append(card); await wait(300);
-    t.$(".clear").click(); t.$(".clear").click();
+    t.$(".clear").click();
     out.noteGone = t.$(".note").hidden;
     t.line(200);
     card.remove();

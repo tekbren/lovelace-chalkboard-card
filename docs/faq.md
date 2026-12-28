@@ -4,9 +4,11 @@
 
 **"Custom element doesn't exist".** Check the resource is listed under Settings > Dashboards > Resources, then reload without the browser cache.
 
+**There is still faint chalk after Clear or rubbing out.** That is intended: each Clear tap or eraser swipe takes off 60% of what is there, so the board is completely clean after four. Undo puts a step back. To wipe clean in one go, set **Wipe strength** (`wipe_strength`) to 100.
+
 **Why are my notes missing on another device?** Drawings are kept in each browser, not in Home Assistant.
 
-**"Notes are not being saved".** The browser's storage for your Home Assistant address is full or blocked (private browsing, or a setting that blocks site data). Clear a board you no longer need, or allow site data.
+**"Notes are not being saved".** The browser's storage for your Home Assistant address is full or blocked (private browsing, or a setting that blocks site data). Clear a board you no longer need (tap until no ghost is left), or allow site data.
 
 **"The saved drawing could not be read".** Reload the dashboard first; the save has not been touched. If the message comes back, tap Clear to start a new board.
 

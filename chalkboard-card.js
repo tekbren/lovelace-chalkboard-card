@@ -13,16 +13,29 @@
   "use strict";
 
   const VERSION = "1.0.0";
-  // Muted/pastel tones so they read as real chalk dust on the green slate.
-  const CHALK_COLORS = [
-    "#fafaf5", // white
-    "#ffe85c", // yellow
-    "#ff9fc0", // pink
-    "#ff7b72", // red
-    "#d5a8f5", // purple
-    "#8cc8f5", // blue
-    "#ffb466", // orange
-  ];
+  // Muted/pastel tones so they read as real chalk dust on the slate.
+  const CHALK_COLORS = {
+    white: "#fafaf5",
+    yellow: "#ffe85c",
+    pink: "#ff9fc0",
+    red: "#ff7b72",
+    purple: "#d5a8f5",
+    blue: "#8cc8f5",
+    orange: "#ffb466",
+  };
+  const MAX_COLORS = 12; // more than this no longer fits a tray
+  // slate at the middle of the board and at its edges
+  const BOARD_COLORS = {
+    green: ["#1f3a2b", "#132318"],
+    black: ["#262626", "#161616"],
+    blue: ["#24384f", "#152233"],
+    grey: ["#45494e", "#2b2e31"],
+  };
+  const FRAME_FILL = "#14251b"; // behind a green slate
+  const CHALK_WIDTHS = { thin: 3, normal: 4.6, thick: 7, extra_thick: 10 }; // board px
+  const DEFAULT_WIPE = 60; // percent of the chalk that a Clear or an eraser swipe takes off
+  const MIN_WIPE = 20; // below this it takes more than 15 goes to clean the board
+  const WIPE_FLOOR = 10; // opacity (of 255) under which chalk left over is just dirt, and goes
   // Old-school chalkboard eraser: felt pad under a wooden block, with a
   // little chalk dust on the felt. Inline SVG so it stays dependency-free.
   const ERASER_ICON =
@@ -41,10 +54,8 @@
   const PINCH_GRACE_MS = 300; // two fingers landing this close together pinch; later they each draw
   const PINCH_SLOP = 12; // board px the first finger may have moved and still start a pinch
   const MOVE_SLOP = 2; // less than this is a tap, which leaves a dot
-  const CHALK_WIDTH = 4.6; // board px
   const ERASER_RADIUS = 22; // board px
   const UNDO_STEPS = 8;
-  const CLEAR_CONFIRM_MS = 3000;
   const DEFAULT_HEIGHT = "360px";
   const RESIZE_SETTLE_MS = 150; // a sidebar sliding open resizes the board many times
   const MIN_FIT = 0.25; // a drawing from a bigger board is never shown smaller than this
@@ -62,6 +73,61 @@
       if (CSS.supports("height", css)) return css;
     }
     throw new Error("Chalkboard Card: height must be a number of pixels or a CSS height, such as 456px");
+  }
+
+  const own = (table, name) => Object.prototype.hasOwnProperty.call(table, name);
+  const unset = (value) => value === undefined || value === null || value === "";
+
+  // "#abc" or "#aabbcc", given back as six digits; null for anything else
+  function hexColor(value) {
+    const found = typeof value === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
+    if (!found) return null;
+    const digits = found[1].toLowerCase();
+    return "#" + (digits.length === 3 ? digits.replace(/./g, "$&$&") : digits);
+  }
+
+  function chalkColors(value) {
+    const list = unset(value) ? [] : value;
+    const bad = () => new Error("Chalkboard Card: chalk_colors must be a list of up to " + MAX_COLORS + " names (" +
+      Object.keys(CHALK_COLORS).join(", ") + ") or colours written as #rrggbb");
+    if (!Array.isArray(list) || list.length > MAX_COLORS) throw bad();
+    const picked = list.map((entry) => {
+      const name = typeof entry === "string" ? entry.trim().toLowerCase() : "";
+      const color = own(CHALK_COLORS, name) ? CHALK_COLORS[name] : hexColor(entry);
+      if (!color) throw bad();
+      return { color, label: own(CHALK_COLORS, name) ? name : color };
+    });
+    const all = picked.length ? picked : Object.entries(CHALK_COLORS).map(([label, color]) => ({ color, label }));
+    return all.filter((c, i) => all.findIndex((other) => other.color === c.color) === i);
+  }
+
+  // [middle, edge]
+  function boardColors(value) {
+    if (unset(value)) return BOARD_COLORS.green;
+    const name = typeof value === "string" ? value.trim().toLowerCase() : "";
+    if (own(BOARD_COLORS, name)) return BOARD_COLORS[name];
+    const middle = hexColor(value);
+    if (!middle) throw new Error("Chalkboard Card: board_color must be " + Object.keys(BOARD_COLORS).join(", ") + " or a colour written as #rrggbb");
+    const edge = "#" + [1, 3, 5].map((i) => Math.round(parseInt(middle.slice(i, i + 2), 16) * 0.62).toString(16).padStart(2, "0")).join("");
+    return [middle, edge];
+  }
+
+  function chalkWidth(value) {
+    if (unset(value)) return CHALK_WIDTHS.normal;
+    if (typeof value === "string" && own(CHALK_WIDTHS, value)) return CHALK_WIDTHS[value];
+    throw new Error("Chalkboard Card: chalk_thickness must be " + Object.keys(CHALK_WIDTHS).join(", "));
+  }
+
+  // What is left of each opacity after one wipe: the same share of whatever is there.
+  function wipeTable(value) {
+    const percent = unset(value) ? DEFAULT_WIPE : Number(value);
+    if ((!unset(value) && typeof value !== "number" && typeof value !== "string") || !(percent >= MIN_WIPE && percent <= 100)) {
+      throw new Error("Chalkboard Card: wipe_strength must be a number from " + MIN_WIPE + " to 100");
+    }
+    return Uint8Array.from({ length: 256 }, (_, alpha) => {
+      const left = (alpha * (100 - percent)) / 100;
+      return left < WIPE_FLOOR ? 0 : Math.round(left);
+    });
   }
 
   // Boards saved by earlier versions have the slate painted into the image. Keep only
@@ -97,7 +163,7 @@
     constructor() {
       super();
       this.attachShadow({ mode: "open" });
-      this._color = CHALK_COLORS[0];
+      this._color = CHALK_COLORS.white;
       this._erasing = false;
       this._zoom = 1;
       this._panX = 0;
@@ -128,13 +194,21 @@
       const id = next.id === undefined || next.id === null ? "" : next.id;
       if (typeof id !== "string" && typeof id !== "number") throw new Error("Chalkboard Card: id must be text");
       const key = "chalkboard-card:" + (id === "" ? "default" : id);
+      const colors = chalkColors(next.chalk_colors);
+      const board = boardColors(next.board_color);
+      const width = chalkWidth(next.chalk_thickness);
+      const faded = wipeTable(next.wipe_strength);
 
       this._config = next;
       this._height = height;
+      this._chalkWidth = width;
+      this._faded = faded;
       this._render();
       const frame = this.shadowRoot.querySelector(".frame");
       frame.style.height = height;
       frame.classList.toggle("bottom", toolbar === "bottom");
+      this._showChalks(colors);
+      this._paintBoard(board);
       if (key !== this._storageKey) this._switchBoard(key);
     }
 
@@ -150,10 +224,18 @@
     }
 
     static getConfigForm() {
-      const labels = { id: "Board name", height: "Height", toolbar: "Chalk tray" };
+      const labels = {
+        id: "Board name", height: "Height", toolbar: "Chalk tray", board_color: "Board colour",
+        chalk_colors: "Chalk colours", chalk_thickness: "Chalk thickness", wipe_strength: "Wipe strength",
+      };
+      const options = (names) => names.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1).replace("_", " ") }));
       const helpers = {
         id: "Cards with different names keep separate drawings. Leave empty for the default board.",
         height: "Pixels or any CSS height. Default: " + DEFAULT_HEIGHT + ".",
+        board_color: "Default: green. Or type your own as #rrggbb.",
+        chalk_colors: "Leave empty for all seven. You can also type your own as #rrggbb.",
+        chalk_thickness: "Default: normal.",
+        wipe_strength: "How much one Clear or eraser swipe takes off. 60 cleans the board in four goes, 100 in one.",
       };
       return {
         schema: [
@@ -162,7 +244,15 @@
           {
             name: "toolbar",
             default: "top",
-            selector: { select: { mode: "dropdown", options: [{ value: "top", label: "Top" }, { value: "bottom", label: "Bottom" }] } },
+            selector: { select: { mode: "dropdown", options: options(["top", "bottom"]) } },
+          },
+          { name: "board_color", selector: { select: { custom_value: true, options: options(Object.keys(BOARD_COLORS)) } } },
+          { name: "chalk_colors", selector: { select: { multiple: true, custom_value: true, reorder: true, options: options(Object.keys(CHALK_COLORS)) } } },
+          { name: "chalk_thickness", selector: { select: { mode: "dropdown", options: options(Object.keys(CHALK_WIDTHS)) } } },
+          {
+            name: "wipe_strength",
+            default: DEFAULT_WIPE,
+            selector: { number: { min: MIN_WIPE, max: 100, step: 5, mode: "slider", unit_of_measurement: "%" } },
           },
         ],
         computeLabel: (schema) => labels[schema.name],
@@ -204,7 +294,6 @@
             flex-direction: column;
             box-sizing: border-box;
             width: 100%;
-            background: #14251b;
             border: 7px solid;
             border-image: repeating-linear-gradient(
               95deg,
@@ -237,6 +326,7 @@
             touch-action: manipulation;
           }
           .chalks, .tools { display: flex; align-items: center; gap: 4px; }
+          .chalks { flex-wrap: wrap; }
           button { font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
           .swatch {
             width: 36px; height: 36px; padding: 0;
@@ -256,7 +346,6 @@
             padding: 0 8px;
           }
           .btn.active { background: #fff; color: #111; }
-          .btn.sure { background: #b3261e; }
           .btn:disabled { opacity: 0.4; }
           .btn[hidden] { display: none; }
           .reset { position: absolute; top: 8px; right: 8px; z-index: 2; font-size: 20px; }
@@ -266,7 +355,6 @@
           <div class="frame">
             <div class="tray">
               <div class="chalks">
-                ${CHALK_COLORS.map((c, i) => `<button class="swatch${i === 0 ? " active" : ""}" data-color="${c}" style="background:${c}" aria-label="Chalk colour ${i + 1}"></button>`).join("")}
               </div>
               <div class="tools">
                 <button class="btn rub" title="Eraser" aria-label="Eraser" aria-pressed="false">${ERASER_ICON}</button>
@@ -294,7 +382,8 @@
       this._board = $(".board");
       this._slate = $(".slate");
       this._canvas = $(".ink");
-      this._ctx = this._canvas.getContext("2d");
+      // read back by Clear and the eraser, so it is kept where reading is quick
+      this._ctx = this._canvas.getContext("2d", { willReadFrequently: true });
       this._ready = false; // until the board has a size
 
       this._canvas.addEventListener("pointerdown", (e) => this._onPointerDown(e));
@@ -303,18 +392,38 @@
       this._canvas.addEventListener("pointercancel", (e) => this._onPointerUp(e));
       this._canvas.addEventListener("lostpointercapture", (e) => this._onPointerUp(e));
 
-      this.shadowRoot.querySelectorAll(".swatch").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          this._color = btn.dataset.color;
-          this._setErasing(false);
-          this.shadowRoot.querySelectorAll(".swatch").forEach((b) => b.classList.toggle("active", b === btn));
-        });
-      });
       $(".rub").addEventListener("click", () => this._setErasing(!this._erasing));
-      $(".clear").addEventListener("click", () => this._askClear());
+      $(".clear").addEventListener("click", () => this._clear());
       $(".undo").addEventListener("click", () => this._undo());
       $(".reset").addEventListener("click", () => this._resetView());
       if (this.isConnected && this._observer) this._observer.observe(this._wrap);
+    }
+
+    // One button per chalk. Built with the DOM, so nothing from the config is read as markup.
+    _showChalks(colors) {
+      if (!colors.some((c) => c.color === this._color)) this._color = colors[0].color;
+      const buttons = colors.map(({ color, label }) => {
+        const button = document.createElement("button");
+        button.className = "swatch";
+        button.classList.toggle("active", color === this._color);
+        button.dataset.color = color;
+        button.style.background = color;
+        button.setAttribute("aria-label", "Chalk colour " + label);
+        button.addEventListener("click", () => {
+          this._color = color;
+          this._setErasing(false);
+          this.shadowRoot.querySelectorAll(".swatch").forEach((b) => b.classList.toggle("active", b === button));
+        });
+        return button;
+      });
+      this.shadowRoot.querySelector(".chalks").replaceChildren(...buttons);
+    }
+
+    _paintBoard(colors) {
+      if (this._boardColors && this._boardColors.join() === colors.join()) return;
+      this._boardColors = colors;
+      this.shadowRoot.querySelector(".frame").style.backgroundColor = colors === BOARD_COLORS.green ? FRAME_FILL : colors[1];
+      if (this._ready) this._buildTexture(this._slate.width, this._slate.height);
     }
 
     _onResize() {
@@ -335,17 +444,12 @@
     // How far right and down the drawing reaches, in canvas pixels.
     _inkExtent() {
       const { width, height } = this._canvas;
-      const copy = document.createElement("canvas");
-      copy.width = width;
-      copy.height = height;
-      const ctx = copy.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(this._canvas, 0, 0);
-      const d = ctx.getImageData(0, 0, width, height).data;
+      const d = this._ctx.getImageData(0, 0, width, height).data;
       let w = 0;
       let h = 0;
       for (let y = 0; y < height; y++) {
         for (let x = width - 1; x >= 0; x--) {
-          if (d[(y * width + x) * 4 + 3] > 24) {
+          if (d[(y * width + x) * 4 + 3]) {
             if (x >= w) w = x + 1;
             h = y + 1;
             break;
@@ -392,7 +496,7 @@
       const keep = document.createElement("canvas");
       keep.width = this._canvas.width;
       keep.height = this._canvas.height;
-      keep.getContext("2d").drawImage(this._canvas, 0, 0);
+      keep.getContext("2d", { willReadFrequently: true }).drawImage(this._canvas, 0, 0);
       this._canvas.width = width;
       this._canvas.height = height;
       this._ctx.drawImage(keep, 0, 0);
@@ -422,30 +526,32 @@
       btn.setAttribute("aria-pressed", String(on));
     }
 
-    // Clearing everything takes two taps, so a stray finger cannot do it.
-    _askClear() {
-      const btn = this.shadowRoot.querySelector(".clear");
-      const reset = () => {
-        clearTimeout(this._clearTimer);
-        this._clearTimer = null;
-        btn.classList.remove("sure");
-        btn.textContent = "Clear";
-      };
-      if (!this._clearTimer) {
-        btn.classList.add("sure");
-        btn.textContent = "Sure?";
-        this._clearTimer = setTimeout(reset, CLEAR_CONFIRM_MS);
-        return;
-      }
-      reset();
+    // One tap, no question: it only fades the board, and Undo brings it back.
+    _clear() {
       if (!this._ready) return;
       this._strokes.clear(); // a line still being drawn stops here
-      this._snapshotForUndo();
-      this._ctx.clearRect(0, 0, this._canvas.width, this._canvas.height);
       this._release(); // clearing is the go-ahead to replace a save that could not be read
+      const image = this._ctx.getImageData(0, 0, this._canvas.width, this._canvas.height);
+      const d = image.data;
+      let inked = false;
+      for (let i = 3; i < d.length; i += 4) {
+        if (!d[i]) continue;
+        inked = true;
+        d[i] = this._faded[d[i]];
+      }
+      if (inked) {
+        this._snapshotForUndo();
+        this._ctx.putImageData(image, 0, 0);
+      }
       this._changed();
       this._scheduleSave();
-      this._fit(); // nothing left to shrink for, so new notes are written at full size
+      this._refitIfBare(); // so new notes are written at full size
+    }
+
+    // A shrunk board with nothing left on it goes back to full size. Faint chalk counts as something.
+    _refitIfBare() {
+      const shrunk = this._canvas.width > this._slate.width || this._canvas.height > this._slate.height;
+      if (shrunk && !this._inkExtent().w) this._fit();
     }
 
     // A few levels of undo. Copies are canvas-to-canvas, which stays on the GPU;
@@ -457,7 +563,7 @@
         copy.width = this._canvas.width;
         copy.height = this._canvas.height;
       }
-      const c = copy.getContext("2d");
+      const c = copy.getContext("2d", { willReadFrequently: true });
       c.globalCompositeOperation = "copy";
       c.drawImage(this._canvas, 0, 0);
       this._undoStack.push(copy);
@@ -490,8 +596,8 @@
         width / 2, height / 2, 0,
         width / 2, height / 2, Math.max(width, height) / 1.3
       );
-      grad.addColorStop(0, "#1f3a2b");
-      grad.addColorStop(1, "#132318");
+      grad.addColorStop(0, this._boardColors[0]);
+      grad.addColorStop(1, this._boardColors[1]);
       tctx.fillStyle = grad;
       tctx.fillRect(0, 0, width, height);
 
@@ -649,7 +755,7 @@
       const p = this._canvasPoint(e);
       this._strokes.set(e.pointerId, {
         start: p, last: p, mid: p, inked: false, travel: 0,
-        at: performance.now(), color: this._color, erase: this._erasing,
+        at: performance.now(), color: this._color, width: this._chalkWidth, erase: this._erasing,
       });
     }
 
@@ -729,16 +835,15 @@
       this._strokes.delete(e.pointerId);
       if (!this._pointers.size) {
         this._pinch = null;
-        // a shrunk board rubbed bare goes back to full size, as it does after Clear
-        const shrunk = this._canvas.width > this._slate.width || this._canvas.height > this._slate.height;
-        if (this._fitLater || (this._rubbed && shrunk && !this._inkExtent().w)) this._fit();
+        if (this._fitLater) this._fit();
+        else if (this._rubbed) this._refitIfBare();
         this._rubbed = false;
       }
     }
 
     _mark(stroke, from, control, to) {
-      if (stroke.erase) this._rub(from, control, to);
-      else this._drawChalk(stroke.color, from, control, to);
+      if (stroke.erase) this._rub(stroke, from, control, to);
+      else this._drawChalk(stroke, from, control, to);
       this._changed();
     }
 
@@ -751,18 +856,62 @@
       else ctx.quadraticCurveTo(control.x, control.y, to.x, to.y);
     }
 
-    // The eraser takes ink off, uncovering the slate underneath.
-    _rub(from, control, to) {
-      const ctx = this._ctx;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.lineWidth = ERASER_RADIUS * 2 * this._unit() / this._zoom;
+    // The eraser takes one wipe off whatever it passes over, once per swipe however often
+    // it goes over the same spot. Canvas blending cannot subtract, so this works on pixels.
+    _rub(stroke, from, control, to) {
+      const { width, height } = this._canvas;
+      const radius = (ERASER_RADIUS * this._unit()) / this._zoom;
+      // the curve as short straight pieces
+      const length = Math.hypot(control.x - from.x, control.y - from.y) + Math.hypot(to.x - control.x, to.y - control.y);
+      const pieces = Math.max(1, Math.ceil(length / radius));
+      const points = [];
+      for (let n = 0; n <= pieces; n++) {
+        const t = n / pieces;
+        const u = 1 - t;
+        points.push({
+          x: u * u * from.x + 2 * u * t * control.x + t * t * to.x,
+          y: u * u * from.y + 2 * u * t * control.y + t * t * to.y,
+        });
+      }
+      const xs = points.map((p) => p.x);
+      const ys = points.map((p) => p.y);
+      const left = Math.max(0, Math.floor(Math.min(...xs) - radius));
+      const top = Math.max(0, Math.floor(Math.min(...ys) - radius));
+      const right = Math.min(width, Math.ceil(Math.max(...xs) + radius));
+      const bottom = Math.min(height, Math.ceil(Math.max(...ys) + radius));
+      if (right <= left || bottom <= top) return;
+
+      // the pixels this swipe has already been over (the canvas is not resized under a finger)
+      const done = stroke.done || (stroke.done = new Uint8Array(width * height));
+      const image = this._ctx.getImageData(left, top, right - left, bottom - top);
+      const d = image.data;
+      let changed = false;
+      for (let n = 0; n < pieces; n++) {
+        const a = points[n];
+        const b = points[n + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const square = dx * dx + dy * dy || 1;
+        const x1 = Math.min(right, Math.ceil(Math.max(a.x, b.x) + radius));
+        const y1 = Math.min(bottom, Math.ceil(Math.max(a.y, b.y) + radius));
+        for (let y = Math.max(top, Math.floor(Math.min(a.y, b.y) - radius)); y < y1; y++) {
+          for (let x = Math.max(left, Math.floor(Math.min(a.x, b.x) - radius)); x < x1; x++) {
+            if (done[y * width + x]) continue;
+            const px = x + 0.5 - a.x;
+            const py = y + 0.5 - a.y;
+            const t = Math.max(0, Math.min(1, (px * dx + py * dy) / square));
+            if ((px - t * dx) ** 2 + (py - t * dy) ** 2 > radius * radius) continue;
+            done[y * width + x] = 1;
+            const i = ((y - top) * (right - left) + (x - left)) * 4 + 3;
+            if (d[i]) {
+              d[i] = this._faded[d[i]];
+              changed = true;
+            }
+          }
+        }
+      }
+      if (changed) this._ctx.putImageData(image, left, top);
       this._rubbed = true;
-      ctx.globalCompositeOperation = "destination-out";
-      ctx.strokeStyle = "#000";
-      this._trace(from, control, to);
-      ctx.stroke();
-      ctx.globalCompositeOperation = "source-over";
     }
 
     _applyTransform() {
@@ -783,10 +932,11 @@
 
     // A solid core so it reads from across the room, then grain: flecks where the
     // slate shows through the line and chalk dust just outside it.
-    _drawChalk(color, from, control, to) {
+    _drawChalk(stroke, from, control, to) {
+      const color = stroke.color;
       const ctx = this._ctx;
       const unit = this._unit();
-      const width = CHALK_WIDTH * unit;
+      const width = stroke.width * unit;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.strokeStyle = color;
@@ -796,7 +946,8 @@
       ctx.stroke();
 
       const length = Math.hypot(control.x - from.x, control.y - from.y) + Math.hypot(to.x - control.x, to.y - control.y);
-      const flecks = Math.ceil(length / unit / 1.5) + 2;
+      // as thick a grain on a wide line as on a narrow one
+      const flecks = Math.ceil(((length / unit / 1.5) * stroke.width) / CHALK_WIDTHS.normal) + 2;
       for (let i = 0; i < flecks; i++) {
         const t = Math.random();
         const u = 1 - t;

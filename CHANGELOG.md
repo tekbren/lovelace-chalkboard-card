@@ -4,7 +4,9 @@
 
 - Thicker, brighter, smoother chalk, using every touch position the screen reports.
 - A tap leaves a dot.
-- A rub-out eraser, a separate Clear button (asks first) and 8 steps of undo. The smudging whole-board erase is gone.
+- A rub-out eraser, a separate Clear button and 8 steps of undo.
+- Clear (one tap, no confirmation) and each eraser swipe take off 60% of what is there, so a ghost stays until the fourth go.
+- New settings: `wipe_strength`, `board_color`, `chalk_colors` and `chalk_thickness`.
 - A second finger draws its own line. Two fingers placed together still pinch-zoom.
 - Bigger buttons in a chalk tray, with the chosen colour obvious. New `toolbar` option.
 - Settings can be edited in the card editor. `height` also takes a plain number; a bad value is reported as a configuration error, and changes apply without reloading. Changing `id` no longer overwrites the other board.

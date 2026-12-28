@@ -10,15 +10,42 @@ Every option can be set in the dashboard's card editor or in YAML.
 | `height` | `360px` | Card height: a number of pixels (`456`) or a CSS height (`456px`, `60vh`) |
 | `toolbar` | `top` | Where the chalk tray sits: `top` or `bottom` |
 
-A value the card cannot use is reported as a configuration error.
+| `board_color` | `green` | `green`, `black`, `blue`, `grey`, or your own as `"#rrggbb"` |
+| `chalk_colors` | all seven | Which chalks are in the tray, in this order: `white`, `yellow`, `pink`, `red`, `purple`, `blue`, `orange`, or your own as `"#rrggbb"`. Up to 12 |
+| `chalk_thickness` | `normal` | `thin`, `normal`, `thick` or `extra_thick` |
+| `wipe_strength` | `60` | How much of the chalk one Clear or eraser swipe takes off, from `20` to `100` per cent |
+
+A value the card cannot use is reported as a configuration error. In YAML, put quotes around a `#rrggbb` colour, or it is read as a comment.
+
+```yaml
+type: custom:chalkboard-card
+board_color: black
+chalk_colors: [white, yellow, "#7cfc00"]
+chalk_thickness: thick
+wipe_strength: 100
+```
+
+### Wipe strength
+
+Each go takes the same share of what is left. Very faint leftovers are removed, so the board does end up clean.
+
+| `wipe_strength` | Goes until a line has gone |
+|---|---|
+| `20` | 15 |
+| `30` | 10 |
+| `50` | 5 |
+| `60` (default) | 4 |
+| `70` or `80` | 3 |
+| `90` | 2 |
+| `100` | 1 |
 
 ## Using it
 
 - **Draw**: finger, stylus or left mouse button. A tap leaves a dot. Several fingers each draw their own line.
 - **Pinch-zoom / pan**: put two fingers down together. The board zooms where your fingers are and follows them. Tap ⤢ (shown while zoomed) to return. A finger that arrives after you have started writing draws instead.
-- **Eraser**: tap the eraser, then rub. Tap it again, or a chalk colour, to write.
-- **Clear**: wipes the whole board. It asks "Sure?" first, and can be undone.
-- **Undo**: up to 8 steps. Lines drawn at the same time come off together.
+- **Eraser**: tap the eraser, then rub. One swipe (finger down to finger up) wipes once, however much you scrub within it. At the default strength a line goes 100%, 40%, 16%, 6%, and is gone on the fourth swipe. Tap the eraser again, or a chalk colour, to write.
+- **Clear**: wipes the whole board once, by the same amount, on one tap with no confirmation. At the default strength a ghost stays, like on a real board, until the fourth tap.
+- **Undo**: up to 8 steps. Each Clear or eraser swipe is one step. Lines drawn, or swipes made, at the same time come off together.
 - Notes save automatically a few seconds after you stop drawing, and when the page is hidden or closed.
 - If the board gets smaller (rotating the screen, a narrower window), the whole drawing is shown smaller, with its shape kept; it returns to full size when there is room again. A drawing is never enlarged, and is anchored top left. Below a quarter size, or sooner on a very large board, part of it is off the board until there is more room.
 
