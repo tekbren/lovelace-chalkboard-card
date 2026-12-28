@@ -1,9 +1,10 @@
 # Changes
 
-## 1.0.0 (not yet released)
+## 1.1.0 (2026-12-29)
 
 - Thicker, brighter, smoother chalk, using every touch position the screen reports.
 - A tap leaves a dot.
+- The chalks are one rainbow-shaded strip on a single line, with a new green chalk.
 - A rub-out eraser, a separate Clear button and 8 steps of undo.
 - Clear (one tap, no confirmation) and each eraser swipe take off 60% of what is there, so a ghost stays until the fourth go.
 - New settings: `wipe_strength`, `board_color`, `chalk_colors` and `chalk_thickness`.

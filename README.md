@@ -2,8 +2,6 @@
 
 <img src="images/icon.png" alt="" width="96">
 
-> **Beta.** Used on one touch kiosk so far. Interfaces and behavior may still change before a stable 1.0.
-
 A freeform notes card for Home Assistant dashboards, styled as an actual
 chalkboard rather than a plain drawing canvas — textured slate background,
 solid grainy chalk strokes, a rub-out eraser and a Clear button that fade the

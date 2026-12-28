@@ -12,7 +12,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   // Muted/pastel tones so they read as real chalk dust on the slate.
   // white first, then round the rainbow: the tray shades each into the next
   const CHALK_COLORS = {
