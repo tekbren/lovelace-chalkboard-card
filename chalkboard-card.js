@@ -45,6 +45,53 @@
   const ERASER_RADIUS = 22; // board px
   const UNDO_STEPS = 8;
   const CLEAR_CONFIRM_MS = 3000;
+  const DEFAULT_HEIGHT = "360px";
+  const RESIZE_SETTLE_MS = 150; // a sidebar sliding open resizes the board many times
+  const MIN_FIT = 0.25; // a drawing from a bigger board is never shown smaller than this
+  const MAX_AREA = 4000 * 4096; // canvas pixels that shrinking to fit may ask for; under 4096 squared, with room for rounding
+  const NOTE_MS = 8000;
+  const DOCS_URL = "https://github.com/tekbren/lovelace-chalkboard-card";
+
+  // A number (or a bare number typed into the editor) means pixels.
+  function cssHeight(value) {
+    if (value === undefined || value === null || value === "") return DEFAULT_HEIGHT;
+    let css = typeof value === "number" ? value + "px" : value;
+    if (typeof css === "string") {
+      css = css.trim();
+      if (/^\d+(\.\d+)?$/.test(css)) css += "px";
+      if (CSS.supports("height", css)) return css;
+    }
+    throw new Error("Chalkboard Card: height must be a number of pixels or a CSS height, such as 456px");
+  }
+
+  // Boards saved by earlier versions have the slate painted into the image. Keep only
+  // what is brighter than any slate, so the notes sit on the ink layer like new ones.
+  const SLATE_TOP = [31, 58, 43]; // the lightest slate colour
+  const SLATE_MID = [25, 46, 34];
+  const SLATE_NOISE = 16; // speckle never gets further than this above SLATE_TOP
+  function excessOverSlate(d, i) {
+    return Math.max(d[i] - SLATE_TOP[0], d[i + 1] - SLATE_TOP[1], d[i + 2] - SLATE_TOP[2]);
+  }
+  function inkFromSaved(img) {
+    const sheet = document.createElement("canvas");
+    sheet.width = img.width;
+    sheet.height = img.height;
+    const ctx = sheet.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const image = ctx.getImageData(0, 0, sheet.width, sheet.height);
+    const d = image.data;
+    // an old save is solid all over; an ink-only one has bare places
+    for (let i = 3; i < d.length; i += 4) if (d[i] < 255) return sheet;
+    for (let i = 0; i < d.length; i += 4) {
+      const alpha = Math.min(1, Math.max(0, (excessOverSlate(d, i) - SLATE_NOISE) / 54));
+      if (alpha > 0 && alpha < 1) {
+        for (let c = 0; c < 3; c++) d[i + c] = SLATE_MID[c] + (d[i + c] - SLATE_MID[c]) / alpha;
+      }
+      d[i + 3] = Math.round(d[i + 3] * alpha);
+    }
+    ctx.putImageData(image, 0, 0);
+    return sheet;
+  }
 
   class ChalkboardCard extends HTMLElement {
     constructor() {
@@ -59,15 +106,36 @@
       this._strokes = new Map(); // the ones that are drawing
       this._pinch = null;
       this._saveTimer = null;
+      this._fitTimer = null;
       this._dirty = false;
+      this._revision = 0; // counts changes, so a late save can tell it is out of date
+      this._loading = false;
+      this._keepSave = false; // the save could not be read, so do not write over it
+      this._warned = new Set();
+      this._boardNumber = 0; // counts loads, so a late image cannot land on another board
       this._undoStack = [];
       this._spare = [];
+      this._onHide = () => this._saveNow();
+      this._onVisibility = () => { if (document.visibilityState === "hidden") this._saveNow(); };
     }
 
+    // Home Assistant calls this again whenever the card's settings change.
     setConfig(config) {
-      this._config = config || {};
-      this._storageKey = "chalkboard-card:" + (this._config.id || "default");
+      const next = config || {};
+      const height = cssHeight(next.height);
+      const toolbar = next.toolbar || "top";
+      if (toolbar !== "top" && toolbar !== "bottom") throw new Error('Chalkboard Card: toolbar must be "top" or "bottom"');
+      const id = next.id === undefined || next.id === null ? "" : next.id;
+      if (typeof id !== "string" && typeof id !== "number") throw new Error("Chalkboard Card: id must be text");
+      const key = "chalkboard-card:" + (id === "" ? "default" : id);
+
+      this._config = next;
+      this._height = height;
       this._render();
+      const frame = this.shadowRoot.querySelector(".frame");
+      frame.style.height = height;
+      frame.classList.toggle("bottom", toolbar === "bottom");
+      if (key !== this._storageKey) this._switchBoard(key);
     }
 
     // Required by Lovelace even though this card doesn't use entity state.
@@ -75,35 +143,67 @@
       this._hass = hass;
     }
 
+    // Masonry view units of 50 px.
     getCardSize() {
-      return 4;
+      const px = /^([\d.]+)px$/.exec(this._height || DEFAULT_HEIGHT);
+      return Math.ceil(parseFloat(px ? px[1] : DEFAULT_HEIGHT) / 50);
+    }
+
+    static getConfigForm() {
+      const labels = { id: "Board name", height: "Height", toolbar: "Chalk tray" };
+      const helpers = {
+        id: "Cards with different names keep separate drawings. Leave empty for the default board.",
+        height: "Pixels or any CSS height. Default: " + DEFAULT_HEIGHT + ".",
+      };
+      return {
+        schema: [
+          { name: "id", selector: { text: {} } },
+          { name: "height", selector: { text: {} } },
+          {
+            name: "toolbar",
+            default: "top",
+            selector: { select: { mode: "dropdown", options: [{ value: "top", label: "Top" }, { value: "bottom", label: "Bottom" }] } },
+          },
+        ],
+        computeLabel: (schema) => labels[schema.name],
+        computeHelper: (schema) => helpers[schema.name],
+      };
+    }
+
+    connectedCallback() {
+      window.addEventListener("pagehide", this._onHide);
+      document.addEventListener("visibilitychange", this._onVisibility);
+      // fires once straight away, and again when a hidden card is first shown: no polling
+      this._observer = this._observer || new ResizeObserver(() => this._onResize());
+      if (this.shadowRoot.querySelector(".wrap")) this._observer.observe(this.shadowRoot.querySelector(".wrap"));
     }
 
     disconnectedCallback() {
       window.removeEventListener("pagehide", this._onHide);
+      document.removeEventListener("visibilitychange", this._onVisibility);
+      this._observer.disconnect();
+      clearTimeout(this._fitTimer);
+      this._dropPointers(); // their "up" events will never arrive
       this._saveNow();
     }
 
-    connectedCallback() {
-      this._onHide = this._onHide || (() => this._saveNow());
-      window.addEventListener("pagehide", this._onHide);
-      if (this._built) return;
-      this._built = true;
-      requestAnimationFrame(() => this._setupCanvas());
+    _dropPointers() {
+      this._pointers.clear();
+      this._strokes.clear();
+      this._pinch = null;
     }
 
     _render() {
       if (this.shadowRoot.firstChild) return;
-      const bottom = this._config.toolbar === "bottom";
+      // nothing from the config goes into this markup
       this.shadowRoot.innerHTML = `
         <style>
           ha-card { overflow: hidden; }
           .frame {
             display: flex;
-            flex-direction: ${bottom ? "column-reverse" : "column"};
+            flex-direction: column;
             box-sizing: border-box;
             width: 100%;
-            height: ${this._config.height || "360px"};
             background: #14251b;
             border: 7px solid;
             border-image: repeating-linear-gradient(
@@ -114,8 +214,18 @@
             ) 7;
             border-radius: 3px;
           }
-          .wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
-          canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; cursor: crosshair; }
+          .frame.bottom { flex-direction: column-reverse; }
+          .wrap { position: relative; flex: 1; min-height: 80px; overflow: hidden; touch-action: none; }
+          .board { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform-origin: 0 0; }
+          canvas { position: absolute; top: 0; left: 0; }
+          .slate { width: 100%; height: 100%; }
+          .ink { cursor: crosshair; }
+          .note {
+            position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 2;
+            padding: 8px 10px; border-radius: 8px;
+            background: #b3261e; color: #fff; font-size: 14px; pointer-events: none;
+          }
+          .note[hidden] { display: none; }
           .tray {
             display: flex;
             flex-wrap: wrap;
@@ -165,36 +275,33 @@
               </div>
             </div>
             <div class="wrap">
-              <canvas></canvas>
+              <div class="board">
+                <canvas class="slate"></canvas>
+                <canvas class="ink"></canvas>
+              </div>
               <button class="btn reset" hidden title="Reset view">⤢</button>
+              <div class="note" role="status" hidden></div>
             </div>
           </div>
         </ha-card>
       `;
+      this._bind();
     }
 
-    _setupCanvas() {
-      const wrap = this.shadowRoot.querySelector(".wrap");
-      const canvas = this.shadowRoot.querySelector("canvas");
-      this._canvas = canvas;
-      this._ctx = canvas.getContext("2d");
+    _bind() {
+      const $ = (selector) => this.shadowRoot.querySelector(selector);
+      this._wrap = $(".wrap");
+      this._board = $(".board");
+      this._slate = $(".slate");
+      this._canvas = $(".ink");
+      this._ctx = this._canvas.getContext("2d");
+      this._ready = false; // until the board has a size
 
-      if (canvas.offsetWidth < 10 || canvas.offsetHeight < 10) {
-        setTimeout(() => this._setupCanvas(), 500);
-        return;
-      }
-      this._wrap = wrap;
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.round(canvas.offsetWidth * dpr);
-      canvas.height = Math.round(canvas.offsetHeight * dpr);
-
-      this._buildTexture();
-      this._loadOrInit();
-
-      canvas.addEventListener("pointerdown", (e) => this._onPointerDown(e));
-      canvas.addEventListener("pointermove", (e) => this._onPointerMove(e));
-      canvas.addEventListener("pointerup", (e) => this._onPointerUp(e));
-      canvas.addEventListener("pointercancel", (e) => this._onPointerUp(e));
+      this._canvas.addEventListener("pointerdown", (e) => this._onPointerDown(e));
+      this._canvas.addEventListener("pointermove", (e) => this._onPointerMove(e));
+      this._canvas.addEventListener("pointerup", (e) => this._onPointerUp(e));
+      this._canvas.addEventListener("pointercancel", (e) => this._onPointerUp(e));
+      this._canvas.addEventListener("lostpointercapture", (e) => this._onPointerUp(e));
 
       this.shadowRoot.querySelectorAll(".swatch").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -203,10 +310,109 @@
           this.shadowRoot.querySelectorAll(".swatch").forEach((b) => b.classList.toggle("active", b === btn));
         });
       });
-      this.shadowRoot.querySelector(".rub").addEventListener("click", () => this._setErasing(!this._erasing));
-      this.shadowRoot.querySelector(".clear").addEventListener("click", () => this._askClear());
-      this.shadowRoot.querySelector(".undo").addEventListener("click", () => this._undo());
-      this.shadowRoot.querySelector(".reset").addEventListener("click", () => this._resetView());
+      $(".rub").addEventListener("click", () => this._setErasing(!this._erasing));
+      $(".clear").addEventListener("click", () => this._askClear());
+      $(".undo").addEventListener("click", () => this._undo());
+      $(".reset").addEventListener("click", () => this._resetView());
+      if (this.isConnected && this._observer) this._observer.observe(this._wrap);
+    }
+
+    _onResize() {
+      clearTimeout(this._fitTimer);
+      if (!this._ready) this._fit();
+      else this._fitTimer = setTimeout(() => this._fit(), RESIZE_SETTLE_MS);
+    }
+
+    // The board's size in screen pixels, or null while it is not on screen.
+    _viewSize() {
+      const w = this._wrap.clientWidth;
+      const h = this._wrap.clientHeight;
+      if (w < 10 || h < 10) return null;
+      const dpr = window.devicePixelRatio || 1;
+      return { w: Math.round(w * dpr), h: Math.round(h * dpr), dpr };
+    }
+
+    // How far right and down the drawing reaches, in canvas pixels.
+    _inkExtent() {
+      const { width, height } = this._canvas;
+      const copy = document.createElement("canvas");
+      copy.width = width;
+      copy.height = height;
+      const ctx = copy.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(this._canvas, 0, 0);
+      const d = ctx.getImageData(0, 0, width, height).data;
+      let w = 0;
+      let h = 0;
+      for (let y = 0; y < height; y++) {
+        for (let x = width - 1; x >= 0; x--) {
+          if (d[(y * width + x) * 4 + 3] > 24) {
+            if (x >= w) w = x + 1;
+            h = y + 1;
+            break;
+          }
+        }
+      }
+      return { w, h };
+    }
+
+    // Match the canvases to the board. The ink is only ever copied pixel for pixel; a
+    // drawing too big for the board is shown smaller, so resizing never wears it out.
+    _fit() {
+      const view = this._viewSize();
+      if (!view) return;
+      if (this._pointers.size) { this._fitLater = true; return; } // not under a finger
+      this._fitLater = false;
+      const first = !this._ready;
+      this._ready = true;
+
+      if (this._slate.width !== view.w || this._slate.height !== view.h) this._buildTexture(view.w, view.h);
+
+      // reading the pixels is slow, so only when the board has become smaller than the sheet
+      const shrunk = !first && (view.w < this._canvas.width || view.h < this._canvas.height);
+      const ink = shrunk ? this._inkExtent() : { w: 0, h: 0 };
+      // the limits raise the scale rather than cut the sheet, so it always covers the board
+      // (the sheet is at least view / k one way and may have to reach as far as the ink the other)
+      const needed = Math.max(Math.sqrt((view.w * view.h) / MAX_AREA), (view.w * ink.h) / MAX_AREA, (view.h * ink.w) / MAX_AREA);
+      const smallest = Math.max(MIN_FIT, Math.min(1, needed));
+      const k = Math.max(smallest, Math.min(1, view.w / (ink.w || 1), view.h / (ink.h || 1)));
+      const width = Math.max(ink.w, Math.round(view.w / k));
+      const height = Math.max(ink.h, Math.round(view.h / k));
+      if (first) {
+        this._canvas.width = width;
+        this._canvas.height = height;
+      } else this._resizeInk(width, height);
+      this._canvas.style.width = (width * k) / view.dpr + "px";
+      this._canvas.style.height = (height * k) / view.dpr + "px";
+      this._applyTransform();
+      if (first) this._load();
+    }
+
+    _resizeInk(width, height) {
+      if (this._canvas.width === width && this._canvas.height === height) return;
+      const keep = document.createElement("canvas");
+      keep.width = this._canvas.width;
+      keep.height = this._canvas.height;
+      keep.getContext("2d").drawImage(this._canvas, 0, 0);
+      this._canvas.width = width;
+      this._canvas.height = height;
+      this._ctx.drawImage(keep, 0, 0);
+    }
+
+    // Another id means another drawing: finish with this one before loading it.
+    _switchBoard(key) {
+      this._dropPointers();
+      this._saveNow(); // under the old key
+      clearTimeout(this._saveTimer);
+      this._storageKey = key;
+      this._dirty = false;
+      this._revision++;
+      this._undoStack = [];
+      this.shadowRoot.querySelector(".undo").disabled = true;
+      if (!this._ready) return;
+      this._ctx.clearRect(0, 0, this._canvas.width, this._canvas.height);
+      this._resetView();
+      this._fit();
+      this._load();
     }
 
     _setErasing(on) {
@@ -232,17 +438,22 @@
         return;
       }
       reset();
+      if (!this._ready) return;
+      this._strokes.clear(); // a line still being drawn stops here
       this._snapshotForUndo();
-      this._ctx.drawImage(this._texture, 0, 0);
+      this._ctx.clearRect(0, 0, this._canvas.width, this._canvas.height);
+      this._release(); // clearing is the go-ahead to replace a save that could not be read
+      this._changed();
       this._scheduleSave();
+      this._fit(); // nothing left to shrink for, so new notes are written at full size
     }
 
     // A few levels of undo. Copies are canvas-to-canvas, which stays on the GPU;
     // reading the pixels back (getImageData) was slow on small kiosk hardware.
     _snapshotForUndo() {
       let copy = this._spare.pop() || (this._undoStack.length >= UNDO_STEPS ? this._undoStack.shift() : null);
-      if (!copy) {
-        copy = document.createElement("canvas");
+      if (!copy) copy = document.createElement("canvas");
+      if (copy.width !== this._canvas.width || copy.height !== this._canvas.height) {
         copy.width = this._canvas.width;
         copy.height = this._canvas.height;
       }
@@ -256,21 +467,25 @@
     _undo() {
       const copy = this._undoStack.pop();
       if (!copy) return;
+      this._strokes.clear(); // a line still being drawn stops here
+      const resized = copy.width !== this._canvas.width || copy.height !== this._canvas.height; // since the copy
+      this._resizeInk(Math.max(copy.width, this._canvas.width), Math.max(copy.height, this._canvas.height));
+      this._ctx.globalCompositeOperation = "copy";
       this._ctx.drawImage(copy, 0, 0);
+      this._ctx.globalCompositeOperation = "source-over";
       this._spare.push(copy);
       this.shadowRoot.querySelector(".undo").disabled = !this._undoStack.length;
+      this._changed();
       this._scheduleSave();
+      if (resized) this._fit();
     }
 
-    // Procedural chalkboard texture (slate gradient + speckle), cached once
-    // so we're not regenerating noise on every erase/redraw.
-    _buildTexture() {
-      const { width, height } = this._canvas;
-      const tex = document.createElement("canvas");
-      tex.width = width;
-      tex.height = height;
-      const tctx = tex.getContext("2d");
-
+    // Procedural chalkboard texture (slate gradient + speckle), on its own layer
+    // under the ink, so it is never saved with the notes.
+    _buildTexture(width, height) {
+      this._slate.width = width;
+      this._slate.height = height;
+      const tctx = this._slate.getContext("2d");
       const grad = tctx.createRadialGradient(
         width / 2, height / 2, 0,
         width / 2, height / 2, Math.max(width, height) / 1.3
@@ -290,53 +505,102 @@
         tctx.arc(x, y, r, 0, Math.PI * 2);
         tctx.fill();
       }
-      this._texture = tex;
     }
 
-    _loadOrInit() {
-      this._ctx.drawImage(this._texture, 0, 0);
-      const saved = localStorage.getItem(this._storageKey);
+    _load() {
+      const number = ++this._boardNumber;
+      this._loading = false;
+      this._release();
+      let saved = null;
+      try {
+        saved = localStorage.getItem(this._storageKey);
+      } catch (e) {
+        this._warn("Notes cannot be saved: this browser blocks storage.", e);
+      }
       if (!saved) return;
+      this._loading = true; // drawing waits, so a save cannot overwrite what is still loading
       const img = new Image();
-      img.onload = () => {
-        // keep the drawing's proportions if the board has changed shape since it was saved
-        const { width, height } = this._canvas;
-        const k = Math.min(width / img.width, height / img.height);
-        const w = img.width * k;
-        const h = img.height * k;
-        this._ctx.drawImage(img, (width - w) / 2, (height - h) / 2, w, h);
+      // the board stays usable, and the save is left as it is in case it can be read later
+      const unreadable = (error) => {
+        this._loading = false;
+        this._keepSave = true;
+        this._warn("The saved drawing could not be read, so it is being kept. New notes are not saved until you tap Clear.", error, true);
       };
+      img.onload = () => {
+        if (number !== this._boardNumber) return;
+        try {
+          const ink = inkFromSaved(img);
+          this._resizeInk(Math.max(ink.width, this._canvas.width), Math.max(ink.height, this._canvas.height));
+          this._ctx.drawImage(ink, 0, 0);
+        } catch (e) {
+          return unreadable(e);
+        }
+        this._loading = false;
+        this._fit();
+      };
+      img.onerror = (e) => { if (number === this._boardNumber) unreadable(e); };
       img.src = saved;
     }
 
-    _scheduleSave() {
+    // Allow saving again, and take down the "could not be read" message. Any other
+    // message is left to run its time.
+    _release() {
+      this._keepSave = false;
+      if (!this._noteStays) return;
+      this._noteStays = false;
+      this.shadowRoot.querySelector(".note").hidden = true;
+    }
+
+    _changed() {
+      this._revision++;
       this._dirty = true;
+    }
+
+    _scheduleSave() {
       clearTimeout(this._saveTimer);
       this._saveTimer = setTimeout(() => {
         // never encode in the middle of a stroke
         if (this._pointers.size) return this._scheduleSave();
+        const revision = this._revision;
         this._canvas.toBlob((blob) => {
           if (!blob) return;
           const reader = new FileReader();
-          reader.onload = () => this._store(reader.result);
+          reader.onload = () => {
+            if (revision === this._revision) this._store(reader.result);
+          };
           reader.readAsDataURL(blob);
         }, "image/png");
       }, SAVE_DEBOUNCE_MS);
     }
 
     _saveNow() {
-      if (!this._dirty || !this._canvas) return;
+      if (!this._dirty || !this._ready) return;
       clearTimeout(this._saveTimer);
       this._store(this._canvas.toDataURL("image/png"));
     }
 
     _store(dataUrl) {
+      if (this._keepSave) return;
       try {
         localStorage.setItem(this._storageKey, dataUrl);
         this._dirty = false;
       } catch (e) {
-        // localStorage full/unavailable - notes just won't persist, not fatal
+        this._warn("Notes are not being saved: browser storage is full or blocked.", e);
       }
+    }
+
+    // Said once per board: the notes stay on screen, but would not survive a reload.
+    _warn(message, error, stays) {
+      const said = this._storageKey + message;
+      if (!stays && this._warned.has(said)) return;
+      this._warned.add(said);
+      console.warn("chalkboard-card: " + message, error);
+      const note = this.shadowRoot.querySelector(".note");
+      note.textContent = message;
+      note.hidden = false;
+      this._noteStays = !!stays;
+      clearTimeout(this._noteTimer);
+      if (!stays) this._noteTimer = setTimeout(() => (note.hidden = true), NOTE_MS);
     }
 
     _canvasPoint(e) {
@@ -359,6 +623,7 @@
     }
 
     _onPointerDown(e) {
+      if (e.button > 0 || this._loading || !this._ready) return; // right and middle buttons do not draw
       this._canvas.setPointerCapture(e.pointerId);
       this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this._pinch) return; // extra fingers during a pinch do nothing
@@ -451,7 +716,7 @@
     }
 
     _onPointerUp(e) {
-      this._pointers.delete(e.pointerId);
+      if (!this._pointers.delete(e.pointerId)) return;
       const stroke = this._strokes.get(e.pointerId);
       if (stroke && e.type === "pointerup") {
         if (stroke.inked) this._mark(stroke, stroke.mid, stroke.last, stroke.last);
@@ -462,12 +727,19 @@
       }
       if (stroke && stroke.inked) this._scheduleSave();
       this._strokes.delete(e.pointerId);
-      if (!this._pointers.size) this._pinch = null;
+      if (!this._pointers.size) {
+        this._pinch = null;
+        // a shrunk board rubbed bare goes back to full size, as it does after Clear
+        const shrunk = this._canvas.width > this._slate.width || this._canvas.height > this._slate.height;
+        if (this._fitLater || (this._rubbed && shrunk && !this._inkExtent().w)) this._fit();
+        this._rubbed = false;
+      }
     }
 
     _mark(stroke, from, control, to) {
       if (stroke.erase) this._rub(from, control, to);
       else this._drawChalk(stroke.color, from, control, to);
+      this._changed();
     }
 
     _trace(from, control, to) {
@@ -479,24 +751,26 @@
       else ctx.quadraticCurveTo(control.x, control.y, to.x, to.y);
     }
 
-    // The eraser paints the bare board back over whatever it passes.
+    // The eraser takes ink off, uncovering the slate underneath.
     _rub(from, control, to) {
       const ctx = this._ctx;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.lineWidth = ERASER_RADIUS * 2 * this._unit() / this._zoom;
-      ctx.strokeStyle = ctx.createPattern(this._texture, "no-repeat");
+      this._rubbed = true;
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.strokeStyle = "#000";
       this._trace(from, control, to);
       ctx.stroke();
+      ctx.globalCompositeOperation = "source-over";
     }
 
     _applyTransform() {
-      const w = this._canvas.offsetWidth;
-      const h = this._canvas.offsetHeight;
+      const w = this._board.offsetWidth;
+      const h = this._board.offsetHeight;
       this._panX = Math.min(0, Math.max(w - w * this._zoom, this._panX));
       this._panY = Math.min(0, Math.max(h - h * this._zoom, this._panY));
-      this._canvas.style.transformOrigin = "0 0";
-      this._canvas.style.transform = `translate(${this._panX}px, ${this._panY}px) scale(${this._zoom})`;
+      this._board.style.transform = `translate(${this._panX}px, ${this._panY}px) scale(${this._zoom})`;
       this.shadowRoot.querySelector(".reset").hidden = this._zoom <= 1.01;
     }
 
@@ -507,8 +781,8 @@
       this._applyTransform();
     }
 
-    // A solid core so it reads from across the room, then grain: flecks of slate
-    // inside the line and chalk dust just outside it.
+    // A solid core so it reads from across the room, then grain: flecks where the
+    // slate shows through the line and chalk dust just outside it.
     _drawChalk(color, from, control, to) {
       const ctx = this._ctx;
       const unit = this._unit();
@@ -531,21 +805,26 @@
         const dust = i % 3 === 0;
         const spread = width * (dust ? 1.3 : 0.8);
         const size = (0.6 + Math.random() * 0.9) * unit;
-        ctx.fillStyle = dust ? color : "#1a3024";
+        ctx.globalCompositeOperation = dust ? "source-over" : "destination-out";
+        ctx.fillStyle = color;
         ctx.globalAlpha = dust ? 0.3 : 0.4;
         ctx.fillRect(x + (Math.random() - 0.5) * spread, y + (Math.random() - 0.5) * spread, size, size);
       }
       ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
     }
   }
 
-  customElements.define("chalkboard-card", ChalkboardCard);
-
-  console.info("chalkboard-card " + VERSION);
-  window.customCards = window.customCards || [];
-  window.customCards.push({
-    type: "chalkboard-card",
-    name: "Chalkboard Card",
-    description: "A chalkboard-style freeform notes card - grainy chalk strokes, textured slate background, rub-out eraser, multi-finger drawing, pinch-to-zoom."
-  });
+  // Loaded twice (added by hand and from the Marketplace): the first copy stays.
+  if (!customElements.get("chalkboard-card")) {
+    customElements.define("chalkboard-card", ChalkboardCard);
+    console.info("chalkboard-card " + VERSION);
+    window.customCards = window.customCards || [];
+    window.customCards.push({
+      type: "chalkboard-card",
+      name: "Chalkboard Card",
+      description: "A chalkboard-style freeform notes card - grainy chalk strokes, textured slate background, rub-out eraser, multi-finger drawing, pinch-to-zoom.",
+      documentationURL: DOCS_URL,
+    });
+  }
 })();

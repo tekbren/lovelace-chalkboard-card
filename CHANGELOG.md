@@ -7,6 +7,11 @@
 - A rub-out eraser, a separate Clear button (asks first) and 8 steps of undo. The smudging whole-board erase is gone.
 - A second finger draws its own line. Two fingers placed together still pinch-zoom.
 - Bigger buttons in a chalk tray, with the chosen colour obvious. New `toolbar` option.
+- Settings can be edited in the card editor. `height` also takes a plain number; a bad value is reported as a configuration error, and changes apply without reloading. Changing `id` no longer overwrites the other board.
+- Resizing or rotating no longer distorts or shrinks the drawing for good.
+- Only the chalk is stored, so saved boards are much smaller. Existing drawings still load. A full or blocked browser storage is reported, and a save that cannot be read is kept rather than written over.
+- Fixed: the board could stick after changing view with a finger down; a line drawn during a save could be lost; notes are now also saved when the page is hidden; only the left mouse button draws; Undo and Clear end lines still being drawn; loading the file twice no longer raises an error.
+- Fixed: a crafted `height` value could run script.
 - Tests, a configuration guide, an example view and an FAQ.
 
 Earlier releases: see the [release notes](https://github.com/tekbren/lovelace-chalkboard-card/releases).

@@ -1,5 +1,7 @@
 # Lovelace Chalkboard Card
 
+<img src="images/icon.png" alt="" width="96">
+
 > **Beta.** Used on one touch kiosk so far. Interfaces and behavior may still change before a stable 1.0.
 
 A freeform notes card for Home Assistant dashboards, styled as an actual
@@ -32,6 +34,8 @@ id: kitchen
 height: 456px
 ```
 
+Or add it with **Add card**: search for "Chalkboard Card" and fill in the form.
+
 Options and behaviour: [docs/configuration.md](docs/configuration.md). Example view: [examples/dashboard.yaml](examples/dashboard.yaml).
 
 ## Help
@@ -40,7 +44,7 @@ Options and behaviour: [docs/configuration.md](docs/configuration.md). Example v
 
 ## Tests
 
-`node --test test/*.test.mjs` (needs Chrome or Chromium).
+`node --test test/*.test.mjs` (needs Node 22 or newer, and Chrome or Chromium).
 
 ## License
 

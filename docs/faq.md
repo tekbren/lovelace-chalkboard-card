@@ -6,6 +6,10 @@
 
 **Why are my notes missing on another device?** Drawings are kept in each browser, not in Home Assistant.
 
+**"Notes are not being saved".** The browser's storage for your Home Assistant address is full or blocked (private browsing, or a setting that blocks site data). Clear a board you no longer need, or allow site data.
+
+**"The saved drawing could not be read".** Reload the dashboard first; the save has not been touched. If the message comes back, tap Clear to start a new board.
+
 **Notes disappeared.** Clearing the browser's data, or a kiosk that starts with a fresh profile, removes them.
 
 **Can two boards be separate?** Yes, give each card its own `id`.

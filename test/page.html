@@ -10,7 +10,7 @@ card.setConfig({ id: "test", height: "400px" });
 document.getElementById("host").append(card);
 const out = { listed: window.customCards.some((c) => c.type === "chalkboard-card") };
 setTimeout(() => {
-  const root = card.shadowRoot, canvas = root.querySelector("canvas");
+  const root = card.shadowRoot, canvas = root.querySelector(".ink");
   const q = (s) => root.querySelector(s);
   canvas.setPointerCapture = () => {};
   const box = canvas.getBoundingClientRect();
@@ -58,7 +58,7 @@ setTimeout(() => {
   const still = sum();
   at("pointerdown", 200, 150, 3); at("pointerdown", 300, 150, 4);
   at("pointermove", 150, 150, 3); at("pointermove", 350, 150, 4);
-  out.pinchZooms = canvas.style.transform.includes("scale(2)");
+  out.pinchZooms = q(".board").style.transform.includes("scale(2)");
   at("pointerup", 150, 150, 3); at("pointerup", 350, 150, 4);
   out.pinchNoMark = sum() === still;
 

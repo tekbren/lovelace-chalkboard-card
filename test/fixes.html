@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>body{margin:0;width:540px}</style>
+<div id="host"></div>
+<script>
+// what the page's scripts raise, and what the card says in the console
+window.errors = []; window.warnings = [];
+addEventListener("error", (e) => errors.push(e.message));
+console.warn = (m) => warnings.push(m);
+</script>
+<script src="../chalkboard-card.js"></script>
+<script src="../chalkboard-card.js"></script>
+<script src="fixes.js"></script>
