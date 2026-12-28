@@ -397,11 +397,11 @@ const scenarios = {
       const d = t.canvas.getContext("2d").getImageData(200, 70, 1, 60).data;
       let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 60) n++; return n;
     };
-    out.defaults = colors() === "#fafaf5,#ffe85c,#ff9fc0,#ff7b72,#d5a8f5,#8cc8f5,#ffb466" && near(slate(), [31, 58, 43]) &&
+    out.defaults = colors() === "#fafaf5,#ff9fc0,#ff7b72,#ffb466,#ffe85c,#92e27c,#8cc8f5,#d5a8f5" && near(slate(), [31, 58, 43]) &&
       getComputedStyle(t.$(".frame")).backgroundColor === "rgb(20, 37, 27)";
     t.line(100);
     const normal = thickness();
-    swatches()[2].click(); // pink
+    swatches()[1].click(); // pink
     const set = (more) => card.setConfig({ id: "t", height: "400px", ...more });
     set({ chalk_colors: ["Yellow", "pink", "#0F0", "#00ff00"], board_color: "#402010", chalk_thickness: "extra_thick" });
     out.chosenColours = colors() === "#ffe85c,#ff9fc0,#00ff00" && swatches()[1].classList.contains("active");
@@ -415,7 +415,7 @@ const scenarios = {
     set({ chalk_colors: ["white"], board_color: "black" });
     out.fallsBackToOffered = colors() === "#fafaf5" && swatches()[0].classList.contains("active") && near(slate(), [38, 38, 38]);
     set({ chalk_colors: [] });
-    out.emptyMeansAll = swatches().length === 7 && near(slate(), [31, 58, 43]);
+    out.emptyMeansAll = swatches().length === 8 && near(slate(), [31, 58, 43]);
     const markup = '#fff"><img src=x onerror="window.pwned=1">';
     out.badRefused = [
       { chalk_colors: "white" }, { chalk_colors: ["lime"] }, { chalk_colors: ["constructor"] }, { chalk_colors: [markup] },
@@ -423,7 +423,7 @@ const scenarios = {
       { board_color: markup }, { board_color: "toString" }, { board_color: "url(x)" }, { board_color: [1, 2, 3] },
       { chalk_thickness: "huge" }, { chalk_thickness: 5 }, { chalk_thickness: "__proto__" },
     ].every(refused);
-    out.badKeepsOld = (() => { try { set({ chalk_colors: ["red"], wipe_strength: 5 }); } catch (e) {} return swatches().length === 7; })();
+    out.badKeepsOld = (() => { try { set({ chalk_colors: ["red"], wipe_strength: 5 }); } catch (e) {} return swatches().length === 8; })();
     out.noScript = !window.pwned;
     return out;
   },
@@ -468,7 +468,7 @@ const scenarios = {
     out.eraserWorksOnStamps = t.inked(350, 170, 20, 20) === 0 && previews(card) === 0;
     pick(card, "star");
     out.stampEndsErasing = !$(".rub").classList.contains("active");
-    card.shadowRoot.querySelectorAll(".swatch")[3].click();
+    card.shadowRoot.querySelectorAll(".swatch")[2].click(); // red
     tap(60, 60);
     const data = t.canvas.getContext("2d").getImageData(20, 20, 80, 80).data;
     let red = 0; for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i] > 240 && data[i + 1] < 140) red++;
@@ -554,7 +554,8 @@ const scenarios = {
       return b.contains(card.shadowRoot.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
     });
     const veil = $(".veil"), w = rect(".wrap");
-    out.veilCoversTheRest = card.shadowRoot.elementFromPoint(w.left + 20, w.bottom - 3) === veil;
+    // where the drawer leaves any board showing
+    out.veilCoversTheRest = rect(".drawer").bottom > w.bottom - 3 || card.shadowRoot.elementFromPoint(w.left + 20, w.bottom - 3) === veil;
     for (const type of ["pointerdown", "pointerup"]) veil.dispatchEvent(new PointerEvent(type, { bubbles: true, composed: true, pointerId: 9 }));
     out.tapOutsideCloses = $(".drawer").hidden && veil.hidden && t.chalk() === 0;
     $(".stamp").click();

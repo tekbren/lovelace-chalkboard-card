@@ -11,7 +11,7 @@ Every option can be set in the dashboard's card editor or in YAML.
 | `toolbar` | `top` | Where the chalk tray sits: `top` or `bottom` |
 
 | `board_color` | `green` | `green`, `black`, `blue`, `grey`, or your own as `"#rrggbb"` |
-| `chalk_colors` | all seven | Which chalks are in the tray, in this order: `white`, `yellow`, `pink`, `red`, `purple`, `blue`, `orange`, or your own as `"#rrggbb"`. Up to 12 |
+| `chalk_colors` | all eight | Which chalks are in the tray, in this order: `white`, `pink`, `red`, `orange`, `yellow`, `green`, `blue`, `purple`, or your own as `"#rrggbb"`. Up to 12 |
 | `chalk_thickness` | `normal` | `thin`, `normal`, `thick` or `extra_thick` |
 | `wipe_strength` | `60` | How much of the chalk one Clear or eraser swipe takes off, from `20` to `100` per cent |
 | `show_stamps` | `true` | `false` hides the stamp button |

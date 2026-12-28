@@ -10,6 +10,7 @@
 - Stamps: 14 shapes in a drawer on the tray. Tap to stamp, drag to size; plain chalk comes back after 30 seconds. New settings: `show_stamps`, `stamps` and `stamp_timeout`.
 - A second finger draws its own line. Two fingers placed together still pinch-zoom.
 - Bigger buttons in a chalk tray, with the chosen colour obvious. New `toolbar` option.
+- The chalks are one rainbow-shaded strip that narrows to keep the tray on one line, and there is a new green chalk.
 - Settings can be edited in the card editor. `height` also takes a plain number; a bad value is reported as a configuration error, and changes apply without reloading. Changing `id` no longer overwrites the other board.
 - Resizing or rotating no longer distorts or shrinks the drawing for good.
 - Only the chalk is stored, so saved boards are much smaller. Existing drawings still load. A full or blocked browser storage is reported, and a save that cannot be read is kept rather than written over.

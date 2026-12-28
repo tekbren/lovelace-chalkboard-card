@@ -14,14 +14,16 @@
 
   const VERSION = "1.0.0";
   // Muted/pastel tones so they read as real chalk dust on the slate.
+  // white first, then round the rainbow: the tray shades each into the next
   const CHALK_COLORS = {
     white: "#fafaf5",
-    yellow: "#ffe85c",
     pink: "#ff9fc0",
     red: "#ff7b72",
-    purple: "#d5a8f5",
-    blue: "#8cc8f5",
     orange: "#ffb466",
+    yellow: "#ffe85c",
+    green: "#92e27c",
+    blue: "#8cc8f5",
+    purple: "#d5a8f5",
   };
   const MAX_COLORS = 12; // more than this no longer fits a tray
   // slate at the middle of the board and at its edges
@@ -389,7 +391,7 @@
         id: "Cards with different names keep separate drawings. Leave empty for the default board.",
         height: "Pixels or any CSS height. Default: " + DEFAULT_HEIGHT + ".",
         board_color: "Default: green. Or type your own as #rrggbb.",
-        chalk_colors: "Leave empty for all seven. You can also type your own as #rrggbb.",
+        chalk_colors: "Leave empty for all eight. You can also type your own as #rrggbb.",
         chalk_thickness: "Default: normal.",
         wipe_strength: "How much one Clear or eraser swipe takes off. 60 cleans the board in four goes, 100 in one.",
         stamps: "Not set: all of them. Choose some to offer only those.",
@@ -490,7 +492,7 @@
           .note[hidden] { display: none; }
           .tray {
             display: flex;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
             align-items: center;
             justify-content: space-between;
             gap: 4px;
@@ -498,16 +500,13 @@
             background: linear-gradient(#a97c4f, #8a6039);
             touch-action: manipulation;
           }
-          .chalks, .tools { display: flex; align-items: center; gap: 4px; }
-          .chalks { flex-wrap: wrap; }
+          .tools { display: flex; align-items: center; gap: 4px; flex: none; }
+          .chalks { display: flex; flex: 1 1 0; min-width: 0; height: 40px; padding: 3px; box-sizing: border-box; }
           button { font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-          .swatch {
-            width: 36px; height: 36px; padding: 0;
-            border-radius: 50%;
-            border: 3px solid rgba(0,0,0,.35);
-            transform: scale(.82);
-          }
-          .swatch.active { border-color: #111; box-shadow: 0 0 0 3px #fff; transform: scale(1); }
+          .swatch { flex: 1 1 0; min-width: 0; max-width: 36px; height: 100%; padding: 0; border: 0; }
+          .swatch:first-child { border-radius: 17px 0 0 17px; }
+          .swatch:last-child { border-radius: 0 17px 17px 0; }
+          .swatch.active { position: relative; transform: scale(1.2); border: 2px solid #111; border-radius: 9px; box-shadow: 0 0 0 2px #fff; }
           .btn {
             min-width: 48px; height: 40px;
             background: #2b2118;
@@ -601,12 +600,14 @@
     // One button per chalk. Built with the DOM, so nothing from the config is read as markup.
     _showChalks(colors) {
       if (!colors.some((c) => c.color === this._color)) this._color = colors[0].color;
-      const buttons = colors.map(({ color, label }) => {
+      const buttons = colors.map(({ color, label }, i) => {
         const button = document.createElement("button");
         button.className = "swatch";
         button.classList.toggle("active", color === this._color);
         button.dataset.color = color;
-        button.style.background = color;
+        // each shades half way into its neighbours and stays itself in the middle, where a finger lands
+        const mix = (other) => (other ? `color-mix(in srgb, ${color}, ${other.color})` : color);
+        button.style.background = `linear-gradient(90deg, ${mix(colors[i - 1])}, ${color} 35%, ${color} 65%, ${mix(colors[i + 1])})`;
         button.setAttribute("aria-label", "Chalk colour " + label);
         button.addEventListener("click", () => {
           this._color = color;
