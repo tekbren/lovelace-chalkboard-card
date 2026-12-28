@@ -7,6 +7,7 @@
 - A rub-out eraser, a separate Clear button and 8 steps of undo.
 - Clear (one tap, no confirmation) and each eraser swipe take off 60% of what is there, so a ghost stays until the fourth go.
 - New settings: `wipe_strength`, `board_color`, `chalk_colors` and `chalk_thickness`.
+- Stamps: 14 shapes in a drawer on the tray. Tap to stamp, drag to size; plain chalk comes back after 30 seconds. New settings: `show_stamps`, `stamps` and `stamp_timeout`.
 - A second finger draws its own line. Two fingers placed together still pinch-zoom.
 - Bigger buttons in a chalk tray, with the chosen colour obvious. New `toolbar` option.
 - Settings can be edited in the card editor. `height` also takes a plain number; a bad value is reported as a configuration error, and changes apply without reloading. Changing `id` no longer overwrites the other board.

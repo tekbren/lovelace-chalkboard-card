@@ -37,6 +37,23 @@ function tools(card) {
   return { $, canvas, at, line, inked, chalk, paint, strength };
 }
 const refused = (config) => { try { document.createElement("chalkboard-card").setConfig(config); return false; } catch (e) { return true; } };
+const NAMES = ["heart", "star", "circle", "square", "triangle", "smiley", "flower", "moon", "sun", "cloud", "house", "arrow", "lightning", "paw_print"];
+const pick = (card, name) => {
+  card.shadowRoot.querySelector(".stamp").click();
+  card.shadowRoot.querySelector(`.shape[data-stamp="${name || ""}"]`).click();
+};
+const chosen = (card) => card.shadowRoot.querySelector(".stamp").dataset.stamp;
+const previews = (card) => card.shadowRoot.querySelectorAll(".preview").length;
+// the box around the ink, in screen px
+const bounds = (t) => {
+  const { width, height } = t.canvas, d = t.canvas.getContext("2d").getImageData(0, 0, width, height).data;
+  let x1 = width, y1 = height, x2 = -1, y2 = -1;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (d[(y * width + x) * 4 + 3] > 150) {
+    x1 = Math.min(x1, x); x2 = Math.max(x2, x); y1 = Math.min(y1, y); y2 = Math.max(y2, y);
+  }
+  const k = t.canvas.getBoundingClientRect().width / width;
+  return x2 < 0 ? null : { x: x1 * k, y: y1 * k, w: (x2 - x1 + 1) * k, h: (y2 - y1 + 1) * k };
+};
 const clearAll = (t) => { for (let i = 0; i < 4; i++) t.$(".clear").click(); };
 const decode = (url) => new Promise((done) => {
   const img = new Image();
@@ -252,7 +269,7 @@ const scenarios = {
       noErrors: errors.length === 0,
       listedOnce: entries.length === 1,
       docs: entries[0].documentationURL.startsWith("https://github.com/"),
-      fields: form.schema.map((f) => f.name).join() === "id,height,toolbar,board_color,chalk_colors,chalk_thickness,wipe_strength",
+      fields: form.schema.map((f) => f.name).join() === "id,height,toolbar,board_color,chalk_colors,chalk_thickness,wipe_strength,show_stamps,stamps,stamp_timeout",
       labelled: form.schema.every((f) => form.computeLabel(f)),
       size: (await board({})).getCardSize() === 8,
     };
@@ -408,6 +425,178 @@ const scenarios = {
     ].every(refused);
     out.badKeepsOld = (() => { try { set({ chalk_colors: ["red"], wipe_strength: 5 }); } catch (e) {} return swatches().length === 7; })();
     out.noScript = !window.pwned;
+    return out;
+  },
+  async stamps() {
+    const out = {};
+    const card = await board(), t = tools(card);
+    const $ = t.$, tap = (x, y, id = 1) => { t.at("pointerdown", x, y, id); t.at("pointerup", x, y, id); };
+    out.chalkByDefault = chosen(card) === "" && !!$(".stamp .chalk-icon") && $(".drawer").hidden;
+    $(".stamp").click();
+    const items = Array.from(card.shadowRoot.querySelectorAll(".shape"));
+    out.drawerShowsAll = items.map((b) => b.dataset.stamp).join() === ["", ...NAMES].join();
+    out.drawnAsTheyLook = items.slice(1).every((b) => {
+      const c = b.querySelector("canvas");
+      return c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 150);
+    }) && !!items[0].querySelector(".chalk-icon");
+    items[1].click();
+    out.chosen = chosen(card) === "heart" && $(".drawer").hidden && !!$(".stamp canvas");
+    // every shape: a tap leaves it centred on the finger, about 80 px across
+    out.allStamp = NAMES.every((name) => {
+      pick(card, name);
+      tap(200, 150);
+      const box = bounds(t);
+      const fits = box && box.w > 40 && box.w < 92 && box.h > 40 && box.h < 92 &&
+        Math.abs(box.x + box.w / 2 - 200) < 14 && Math.abs(box.y + box.h / 2 - 150) < 14 && t.inked() > 100;
+      $(".undo").click();
+      return fits && t.chalk() === 0;
+    });
+    pick(card, "circle");
+    t.at("pointerdown", 250, 180); t.at("pointermove", 370, 180);
+    out.previewOnly = previews(card) === 1 && t.chalk() === 0;
+    t.at("pointerup", 370, 180);
+    const big = bounds(t);
+    out.dragSetsSize = previews(card) === 0 && Math.abs(big.w - 216) < 16 && Math.abs(big.x + big.w / 2 - 250) < 6;
+    const solid = t.inked();
+    $(".clear").click();
+    out.clearFadesStamps = t.chalk() > 0 && t.inked(0, 0, 500, 320) < solid / 10;
+    $(".undo").click();
+    out.undoable = t.inked() === solid;
+    $(".rub").click();
+    out.eraserLeavesStampMode = chosen(card) === "" && $(".rub").classList.contains("active");
+    t.at("pointerdown", 340, 180); for (let x = 340; x <= 400; x += 10) t.at("pointermove", x, 180); t.at("pointerup", 400, 180);
+    out.eraserWorksOnStamps = t.inked(350, 170, 20, 20) === 0 && previews(card) === 0;
+    pick(card, "star");
+    out.stampEndsErasing = !$(".rub").classList.contains("active");
+    card.shadowRoot.querySelectorAll(".swatch")[3].click();
+    tap(60, 60);
+    const data = t.canvas.getContext("2d").getImageData(20, 20, 80, 80).data;
+    let red = 0; for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i] > 240 && data[i + 1] < 140) red++;
+    out.inChosenColour = chosen(card) === "star" && red > 50;
+    pick(card, null);
+    const before = t.chalk();
+    t.line(280, 60, 200);
+    out.backToChalk = chosen(card) === "" && t.chalk() > before && bounds(t) && previews(card) === 0 && t.inked(120, 270, 40, 20) > 0;
+    card.remove();
+    out.saved = !!localStorage.getItem(key("t"));
+    const again = tools(await board()); await wait(300);
+    out.reloads = again.inked(20, 20, 80, 80) > 100;
+    return out;
+  },
+  async stampTouch() {
+    const out = {};
+    const card = await board(), t = tools(card);
+    pick(card, "square");
+    t.at("pointerdown", 200, 150, 1); t.at("pointerdown", 300, 150, 2);
+    // screen positions from before the zoom moves the canvas
+    const box = t.canvas.getBoundingClientRect();
+    for (const [id, x] of [[1, 150], [2, 350]]) t.canvas.dispatchEvent(new PointerEvent("pointermove", { pointerId: id, clientX: box.left + x, clientY: box.top + 150 }));
+    out.pinchZooms = t.$(".board").style.transform.includes("scale(2)");
+    t.at("pointerup", 150, 150, 1); t.at("pointerup", 350, 150, 2);
+    out.pinchLeavesNoStamp = t.chalk() === 0 && previews(card) === 0 && t.$(".undo").disabled && chosen(card) === "square";
+    t.$(".reset").click();
+    t.at("pointerdown", 100, 100, 3); await wait(400); t.at("pointerdown", 350, 200, 4);
+    t.at("pointerup", 100, 100, 3); t.at("pointerup", 350, 200, 4);
+    out.twoFingersTwoStamps = t.inked(50, 50, 100, 100) > 50 && t.inked(300, 150, 100, 100) > 50;
+    const two = t.chalk();
+    t.at("pointerdown", 200, 250, 5); t.at("pointercancel", 200, 250, 5);
+    out.cancelLeavesNothing = t.chalk() === two && previews(card) === 0;
+    t.at("pointerdown", 200, 250, 6); t.$(".clear").click(); t.at("pointerup", 200, 250, 6);
+    out.clearDropsPreview = previews(card) === 0 && t.inked(180, 230, 40, 40) === 0;
+    t.at("pointerdown", 200, 250, 7); card.remove(); host.append(card); await wait(200);
+    out.removalDropsPreview = previews(card) === 0 && chosen(card) === "";
+    return out;
+  },
+  async stampTime() {
+    const out = {};
+    const real = window.setTimeout;
+    const delays = [];
+    window.setTimeout = (fn, ms, ...a) => (delays.push(ms), real(fn, ms, ...a));
+    const card = await board(), t = tools(card);
+    pick(card, "sun");
+    out.thirtyByDefault = delays.includes(30000);
+    window.setTimeout = real;
+    card.setConfig({ id: "t", height: "400px", stamp_timeout: 5 });
+    pick(card, "sun");
+    await wait(3000);
+    t.at("pointerdown", 100, 100); t.at("pointerup", 100, 100);
+    await wait(3000);
+    out.stampingRestartsIt = chosen(card) === "sun";
+    t.at("pointerdown", 250, 150);
+    await wait(6000);
+    out.notMidDrag = chosen(card) === "sun" && previews(card) === 1;
+    t.at("pointerup", 250, 150);
+    out.stampMadeAfterLongHold = t.inked(230, 130, 40, 40) > 0;
+    await wait(5600);
+    out.fallsBack = chosen(card) === "" && !!t.$(".stamp .chalk-icon");
+    pick(card, "sun");
+    card.remove(); host.append(card); await wait(100);
+    out.chalkOnReconnect = chosen(card) === "";
+    return out;
+  },
+  async drawer() {
+    const out = {};
+    document.body.style.width = "390px";
+    const card = await board({ id: "t", height: 240 }), t = tools(card);
+    const $ = t.$, rect = (s) => $(s).getBoundingClientRect();
+    const fits = () => {
+      const d = rect(".drawer"), w = rect(".wrap");
+      const items = Array.from(card.shadowRoot.querySelectorAll(".shape")).map((b) => b.getBoundingClientRect());
+      return items.length === 15 && $(".drawer").scrollHeight <= $(".drawer").clientHeight &&
+        items.every((r) => r.width >= 44 && r.left >= w.left && r.right <= w.right + 0.5 && r.top >= w.top && r.bottom <= w.bottom + 0.5) &&
+        d.top >= w.top - 0.5 && d.bottom <= w.bottom + 0.5;
+    };
+    $(".stamp").click();
+    out.fitsShortNarrowCard = fits() && Math.abs(rect(".drawer").top - rect(".wrap").top) < 1;
+    // nothing else may lie over a choice
+    out.reachable = Array.from(card.shadowRoot.querySelectorAll(".shape")).every((b) => {
+      const r = b.getBoundingClientRect();
+      return b.contains(card.shadowRoot.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    });
+    const veil = $(".veil"), w = rect(".wrap");
+    out.veilCoversTheRest = card.shadowRoot.elementFromPoint(w.left + 20, w.bottom - 3) === veil;
+    for (const type of ["pointerdown", "pointerup"]) veil.dispatchEvent(new PointerEvent(type, { bubbles: true, composed: true, pointerId: 9 }));
+    out.tapOutsideCloses = $(".drawer").hidden && veil.hidden && t.chalk() === 0;
+    $(".stamp").click();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    out.tapElsewhereCloses = $(".drawer").hidden;
+    $(".stamp").click(); $(".stamp").click();
+    out.buttonToggles = $(".drawer").hidden;
+    card.setConfig({ id: "t", height: 240, toolbar: "bottom" }); await wait(300);
+    $(".stamp").click();
+    out.opensUpward = fits() && Math.abs(rect(".drawer").bottom - rect(".wrap").bottom) < 1 && rect(".tray").top >= rect(".wrap").bottom - 1;
+    document.body.style.width = "700px"; await wait(400);
+    out.closesOnResize = $(".drawer").hidden;
+    // too short for every row: it scrolls
+    card.setConfig({ id: "t", height: 190 }); document.body.style.width = "300px"; await wait(400);
+    $(".stamp").click();
+    const last = card.shadowRoot.querySelector('.shape[data-stamp="paw_print"]');
+    last.scrollIntoView({ block: "nearest" });
+    const r = last.getBoundingClientRect();
+    out.scrollsWhenTiny = $(".drawer").scrollHeight > $(".drawer").clientHeight && r.height >= 44 && last.contains(card.shadowRoot.elementFromPoint(r.left + 22, r.top + 22));
+    return out;
+  },
+  async stampSettings() {
+    const out = {};
+    const card = await board(), t = tools(card);
+    const set = (more) => card.setConfig({ id: "t", height: "400px", ...more });
+    const offered = () => { t.$(".stamp").click(); const n = Array.from(card.shadowRoot.querySelectorAll(".shape")).map((b) => b.dataset.stamp).join(); t.$(".stamp").click(); return n; };
+    pick(card, "heart");
+    set({ stamps: ["Star", "moon", "star"] });
+    out.subsetInOrder = chosen(card) === "" && offered() === ",star,moon";
+    pick(card, "moon");
+    set({ stamps: ["moon"] });
+    out.keptIfStillOffered = chosen(card) === "moon";
+    set({ stamps: [] });
+    out.noneHidesButton = t.$(".stamp").hidden && getComputedStyle(t.$(".stamp")).display === "none" && chosen(card) === "";
+    set({ show_stamps: false });
+    out.switchHidesButton = t.$(".stamp").hidden;
+    set({});
+    out.allByDefault = !t.$(".stamp").hidden && offered().split(",").length === 15;
+    out.badRefused = [
+      { stamps: "heart" }, { stamps: ["dragon"] }, { stamps: ["constructor"] }, { stamps: ['<img src=x onerror="window.pwned=1">'] },
+      { stamps: [1] }, { show_stamps: "no" }, { show_stamps: 0 }, { stamp_timeout: 4 }, { stamp_timeout: 301 }, { stamp_timeout: "soon" }, { stamp_timeout: true },
+    ].every(refused) && !window.pwned;
     return out;
   },
   // faint chalk is not cropped or treated as blank when the board is resized

@@ -6,6 +6,8 @@
 
 **There is still faint chalk after Clear or rubbing out.** That is intended: each Clear tap or eraser swipe takes off 60% of what is there, so the board is completely clean after four. Undo puts a step back. To wipe clean in one go, set **Wipe strength** (`wipe_strength`) to 100.
 
+**My stamp went back to chalk.** That is intended, so the next person gets plain chalk. It happens 30 seconds after the last stamp; set **Stamp time limit** (`stamp_timeout`) for longer, up to five minutes.
+
 **Why are my notes missing on another device?** Drawings are kept in each browser, not in Home Assistant.
 
 **"Notes are not being saved".** The browser's storage for your Home Assistant address is full or blocked (private browsing, or a setting that blocks site data). Clear a board you no longer need (tap until no ghost is left), or allow site data.

@@ -7,11 +7,11 @@
 A freeform notes card for Home Assistant dashboards, styled as an actual
 chalkboard rather than a plain drawing canvas — textured slate background,
 solid grainy chalk strokes, a rub-out eraser and a Clear button that fade the
-chalk like a real board, a tray of big chalk buttons, and several fingers drawing
-at once. Board and chalk colours, thickness and wipe strength can be set in the
-card editor.
+chalk like a real board, a tray of big chalk buttons, a drawer of 14 stamps, and
+several fingers drawing at once. Board and chalk colours, thickness, wipe strength
+and stamps can be set in the card editor.
 
-![Chalkboard card on a Home Assistant kiosk dashboard, showing coloured chalk notes under a tray with chalk colours, eraser, undo and clear](screenshot.png)
+![Chalkboard card with its stamp drawer open below a tray of chalk colours, stamp, eraser, undo and clear buttons, over chalk writing and stamped shapes](screenshot.png)
 
 This is built for casual notes, not permanent artwork. There is
 deliberately no save/export/history (a few steps of undo only) — it's meant to be written over,
